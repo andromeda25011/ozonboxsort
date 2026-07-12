@@ -1,0 +1,98 @@
+# Сортировочный центр — сквозной поток (кроссдок, без хранения)
+# Вход 100 000 товаров/ч -> выход 100 000 товаров/ч, 400 направлений отправки
+
+direction: down
+
+intake: "1. Приёмка" {
+  style.fill: "#dbeeff"
+  truck_in: "Разгрузка машины\n(185 палет/ч)"
+  pallet_buffer: "Буфер приёмки палет" { shape: cylinder }
+  unwrap: "Снятие стрейч-плёнки\nи упаковочной ленты"
+  ktya_move: "Снятие КТЯ с палеты\n+ транспортировка до сортировки"
+  ktya_open: "Вскрытие КТЯ\n(~3700 КТЯ/ч)"
+
+  truck_in -> pallet_buffer -> unwrap -> ktya_move -> ktya_open
+}
+
+identify: "2. Идентификация" {
+  style.fill: "#fff6cf"
+  singulate: "Синглятор / bin-picking\n(навал -> поштучно)"
+  scan: "Сканер-тоннель\n(многоракурсный)\n+ весогабарит"
+  gate: "Читается штрихкод\nи форма <= 320мм?" { shape: diamond }
+
+  singulate -> scan -> gate
+}
+
+intake.ktya_open -> identify.singulate: "товары"
+
+retry: "Повторный прогон" {
+  style.fill: "#eeeeee"
+  reorient: "Смена ориентации\n(вибрация/физика конвейера)"
+}
+
+sortA: "3а. Сортируемый поток (до 400 направлений)" {
+  style.fill: "#e0f7e0"
+  autosort: "Автосортировка"
+  empty_box: "Подача пустого КТЯ\nна точку направления"
+  fill: "Контроль заполненности\n+ уплотнение"
+  pickup: "Съём заполненного КТЯ"
+  seal_move: "Транспортировка до заклейки"
+  seal: "Заклейка"
+  to_buffer: "Транспортировка\nдо буфера отгрузки"
+  consolidate: "Вторичная сортировка:\nКТЯ по направлениям на палету\n(неск. направлений/палета)"
+  ship_buffer: "Буфер отгрузки\n(палеты КТЯ)" { shape: cylinder }
+
+  autosort -> fill
+  empty_box -> fill
+  fill -> pickup -> seal_move -> seal -> to_buffer -> consolidate -> ship_buffer
+}
+
+sortB: "3б. Nonsort / крупногабарит" {
+  style.fill: "#ffe6cc"
+  manual: "Ручная сортировка\nпо адресным ячейкам"
+  rollcage: "Упаковка в роллкейдж"
+  ship_buffer: "Буфер отгрузки\n(роллкейджи)" { shape: cylinder }
+
+  manual -> rollcage -> ship_buffer
+}
+
+identify.gate -> sortA.autosort: "да"
+identify.gate -> retry.reorient: "не считан,\nформа допускает переориентацию"
+identify.gate -> sortB.manual: "форма объективно не подходит\n(>320мм / КГТ)"
+retry.reorient -> identify.scan: "повторная попытка"
+retry.reorient -> sortB.manual: "N попыток исчерпано"
+
+tare: "4. Оборотная тара (входные КТЯ)" {
+  style.fill: "#ece0ff"
+  emptied: "Опустевший входной КТЯ"
+  check: "Годен?" { shape: diamond }
+  reuse_pool: "Пул годной тары (~80%)"
+  scrap: "Брак (~20%) -> вывоз"
+  new_box: "Машина производства\nновых КТЯ"
+
+  emptied -> check
+  check -> reuse_pool: "да"
+  check -> scrap: "нет"
+  scrap -> new_box -> reuse_pool
+}
+
+intake.ktya_open -> tare.emptied: "пустой короб\nпосле выемки товаров"
+tare.reuse_pool -> sortA.empty_box: "пустая тара"
+
+pallets: "5. Оборот входных палет" {
+  style.fill: "#f0f0f0"
+  freed: "Освободившаяся входная палета"
+}
+intake.ktya_move -> pallets.freed
+pallets.freed -> sortA.consolidate: "переиспользование\n(допущение модели)"
+
+dock: "6. Отгрузка" {
+  style.fill: "#ffd9d9"
+  gates: "24 ворот отгрузки"
+  truck_out: "Грузовик\n16 палет КТЯ + 16 роллкейджей\n(погрузка 2ч)"
+
+  gates -> truck_out
+}
+
+sortA.ship_buffer -> dock.gates
+sortB.ship_buffer -> dock.gates
