@@ -1,0 +1,141 @@
+//! Демо: товар-параллелограмм из примитивов Bevy.
+//!
+//! Управление:
+//!   R — manipulate: вращение вокруг мировой оси Y (момент 4 Н·м, 1.5 с)
+//!   T — manipulate: вращение вокруг мировой оси X (момент 3 Н·м, 1.0 с)
+//!   N — noise: толчок в случайную горизонтальную сторону (импульс 3 Н·с)
+//!   Пробел — остановить движение
+//!   I — вывести в консоль грани и позицию штрих-кода
+
+use bevy::prelude::*;
+use libobj::{
+    ManipulateConditions, ParallelogramFactory, ParallelogramTovar, Tovar, TovarFactory,
+    TovarKind, TovarPhysicsPlugin,
+};
+
+fn main() {
+    App::new()
+        .add_plugins(DefaultPlugins)
+        .add_plugins(TovarPhysicsPlugin::<ParallelogramTovar>::default())
+        .add_systems(Startup, setup)
+        .add_systems(Update, keyboard_control)
+        .run();
+}
+
+fn setup(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    // Камера и свет.
+    commands.spawn((
+        Camera3d::default(),
+        Transform::from_xyz(0.0, 2.5, 6.0).looking_at(Vec3::new(0.0, 0.8, 0.0), Vec3::Y),
+    ));
+    commands.spawn((
+        DirectionalLight {
+            illuminance: 8_000.0,
+            shadows_enabled: true,
+            ..default()
+        },
+        Transform::from_xyz(4.0, 8.0, 4.0).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+
+    // Пол.
+    commands.spawn((
+        Mesh3d(meshes.add(Plane3d::default().mesh().size(20.0, 20.0))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgb(0.3, 0.35, 0.3),
+            perceptual_roughness: 1.0,
+            ..default()
+        })),
+    ));
+
+    // Товары создаёт абстрактная фабрика: слева коробка, справа конверт
+    // (тот же параллелограмм, но высота стремится к нулю).
+    let factory = ParallelogramFactory::default();
+    factory.create(TovarKind::Korobka).spawn(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        Transform::from_xyz(-1.4, 1.0, 0.0),
+    );
+    factory.create(TovarKind::Konvert).spawn(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        Transform::from_xyz(1.4, 1.0, 0.0),
+    );
+
+    // Подсказка на экране.
+    commands.spawn((
+        Text::new(
+            "R — manipulate (вращение вокруг Y)\n\
+             T — manipulate (вращение вокруг X)\n\
+             N — noise (толчок в сторону)\n\
+             Пробел — стоп, I — инфо о гранях и штрих-коде",
+        ),
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(12.0),
+            left: Val::Px(12.0),
+            ..default()
+        },
+    ));
+}
+
+fn keyboard_control(
+    keys: Res<ButtonInput<KeyCode>>,
+    time: Res<Time>,
+    mut query: Query<&mut ParallelogramTovar>,
+) {
+    for mut tovar in &mut query {
+        if keys.just_pressed(KeyCode::KeyR) {
+            tovar.manipulate(ManipulateConditions {
+                axis: Vec3::Y,
+                torque: 4.0,
+                duration: 1.5,
+                max_angular_speed: 6.0,
+            });
+            info!("manipulate: ось Y, момент 4 Н·м, 1.5 с");
+        }
+        if keys.just_pressed(KeyCode::KeyT) {
+            tovar.manipulate(ManipulateConditions {
+                axis: Vec3::X,
+                torque: 3.0,
+                duration: 1.0,
+                max_angular_speed: 5.0,
+            });
+            info!("manipulate: ось X, момент 3 Н·м, 1.0 с");
+        }
+        if keys.just_pressed(KeyCode::KeyN) {
+            // Псевдослучайное горизонтальное направление из времени.
+            let angle = time.elapsed_secs() * 7.31;
+            let dir = Vec3::new(angle.cos(), 0.0, angle.sin());
+            tovar.noise(dir, 3.0);
+            info!("noise: направление {dir:.2?}, импульс 3 Н·с");
+        }
+        if keys.just_pressed(KeyCode::Space) {
+            let body = tovar.body_mut();
+            body.linear_velocity = Vec3::ZERO;
+            body.angular_velocity = Vec3::ZERO;
+            body.active_manipulation = None;
+            info!("стоп");
+        }
+        if keys.just_pressed(KeyCode::KeyI) {
+            for (i, face) in tovar.faces().iter().enumerate() {
+                info!(
+                    "грань {i} «{}»: центр {:.2?}, нормаль {:.2?}",
+                    face.name,
+                    face.center(),
+                    face.normal
+                );
+            }
+            let barcode = tovar.barcode();
+            info!(
+                "штрих-код: грань {}, позиция {:.2?}, размер {:.2?}",
+                barcode.face_index, barcode.local_position, barcode.size
+            );
+        }
+    }
+}
