@@ -5,7 +5,7 @@ edition = "2021"
 
 [lib]
 name = "libobj"
-path = "src/libobj/lib.rs"
+path = "src/lib.rs"
 
 [dependencies]
 bevy = "0.17"
