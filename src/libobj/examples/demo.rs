@@ -1,24 +1,33 @@
-//! Демо: товар-параллелограмм из примитивов Bevy.
+//! Демо: товары (параллелограмм и цилиндр) из примитивов Bevy.
 //!
 //! Управление:
 //!   R — manipulate: вращение вокруг мировой оси Y (момент 4 Н·м, 1.5 с)
 //!   T — manipulate: вращение вокруг мировой оси X (момент 3 Н·м, 1.0 с)
 //!   N — noise: толчок в случайную горизонтальную сторону (импульс 3 Н·с)
+//!   S — scan: попытка считать штрих-код (код должен быть наверху)
 //!   Пробел — остановить движение
-//!   I — вывести в консоль грани и позицию штрих-кода
+//!   I — вывести в консоль грани и состояние штрих-кода
 
+use bevy::ecs::component::Mutable;
 use bevy::prelude::*;
 use libobj::{
-    ManipulateConditions, ParallelogramFactory, ParallelogramTovar, Tovar, TovarFactory,
-    TovarKind, TovarPhysicsPlugin,
+    CylinderFactory, CylinderTovar, ManipulateConditions, ParallelogramFactory,
+    ParallelogramTovar, ScanError, Tovar, TovarFactory, TovarKind, TovarPhysicsPlugin,
 };
 
 fn main() {
     App::new()
         .add_plugins(DefaultPlugins)
         .add_plugins(TovarPhysicsPlugin::<ParallelogramTovar>::default())
+        .add_plugins(TovarPhysicsPlugin::<CylinderTovar>::default())
         .add_systems(Startup, setup)
-        .add_systems(Update, keyboard_control)
+        .add_systems(
+            Update,
+            (
+                keyboard_control::<ParallelogramTovar>,
+                keyboard_control::<CylinderTovar>,
+            ),
+        )
         .run();
 }
 
@@ -30,7 +39,7 @@ fn setup(
     // Камера и свет.
     commands.spawn((
         Camera3d::default(),
-        Transform::from_xyz(0.0, 2.5, 6.0).looking_at(Vec3::new(0.0, 0.8, 0.0), Vec3::Y),
+        Transform::from_xyz(0.0, 2.8, 7.5).looking_at(Vec3::new(0.0, 0.8, 0.0), Vec3::Y),
     ));
     commands.spawn((
         DirectionalLight {
@@ -51,28 +60,38 @@ fn setup(
         })),
     ));
 
-    // Товары создаёт абстрактная фабрика: слева коробка, справа конверт
-    // (тот же параллелограмм, но высота стремится к нулю).
-    let factory = ParallelogramFactory::default();
-    factory.create(TovarKind::Korobka).spawn(
+    // Товары создают абстрактные фабрики: коробка, конверт (высота
+    // стремится к нулю) и цилиндр. Штрих-код у каждого — на случайном
+    // считываемом месте.
+    let parallelograms = ParallelogramFactory::default();
+    parallelograms.create(TovarKind::Korobka).spawn(
         &mut commands,
         &mut meshes,
         &mut materials,
-        Transform::from_xyz(-1.4, 1.0, 0.0),
+        Transform::from_xyz(-2.2, 1.0, 0.0),
     );
-    factory.create(TovarKind::Konvert).spawn(
+    parallelograms.create(TovarKind::Konvert).spawn(
         &mut commands,
         &mut meshes,
         &mut materials,
-        Transform::from_xyz(1.4, 1.0, 0.0),
+        Transform::from_xyz(0.0, 1.0, 0.0),
+    );
+
+    let cylinders = CylinderFactory::default();
+    cylinders.create(TovarKind::Korobka).spawn(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        Transform::from_xyz(2.2, 1.0, 0.0),
     );
 
     // Подсказка на экране.
     commands.spawn((
         Text::new(
-            "R — manipulate (вращение вокруг Y)\n\
+            "R — manipulate (вращение вокруг Y, 5% шанс повредить код)\n\
              T — manipulate (вращение вокруг X)\n\
              N — noise (толчок в сторону)\n\
+             S — scan (считать штрих-код: он должен быть наверху)\n\
              Пробел — стоп, I — инфо о гранях и штрих-коде",
         ),
         Node {
@@ -84,12 +103,12 @@ fn setup(
     ));
 }
 
-fn keyboard_control(
+fn keyboard_control<T: Tovar + Component<Mutability = Mutable>>(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
-    mut query: Query<&mut ParallelogramTovar>,
+    mut query: Query<(&Transform, &mut T)>,
 ) {
-    for mut tovar in &mut query {
+    for (transform, mut tovar) in &mut query {
         if keys.just_pressed(KeyCode::KeyR) {
             tovar.manipulate(ManipulateConditions {
                 axis: Vec3::Y,
@@ -115,6 +134,18 @@ fn keyboard_control(
             tovar.noise(dir, 3.0);
             info!("noise: направление {dir:.2?}, импульс 3 Н·с");
         }
+        if keys.just_pressed(KeyCode::KeyS) {
+            match tovar.scan(transform) {
+                Ok(()) => info!("scan: успех"),
+                Err(ScanError::BarcodeNotUp) => {
+                    info!("scan: штрих-код не наверху — сканер его не видит");
+                }
+                Err(ScanError::ReadFailed) => info!(
+                    "scan: не считался (повреждение {:.0}%)",
+                    tovar.barcode().damage * 100.0
+                ),
+            }
+        }
         if keys.just_pressed(KeyCode::Space) {
             let body = tovar.body_mut();
             body.linear_velocity = Vec3::ZERO;
@@ -133,8 +164,11 @@ fn keyboard_control(
             }
             let barcode = tovar.barcode();
             info!(
-                "штрих-код: грань {}, позиция {:.2?}, размер {:.2?}",
-                barcode.face_index, barcode.local_position, barcode.size
+                "штрих-код: грань {}, позиция {:.2?}, размер {:.2?}, повреждение {:.0}%",
+                barcode.face_index,
+                barcode.local_position,
+                barcode.size,
+                barcode.damage * 100.0
             );
         }
     }

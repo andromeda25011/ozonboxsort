@@ -6,6 +6,8 @@ use std::marker::PhantomData;
 use bevy::ecs::component::Mutable;
 use bevy::prelude::*;
 
+use crate::rng;
+
 /// Грань объекта: четырёхугольник в локальных координатах объекта.
 #[derive(Debug, Clone)]
 pub struct Face {
@@ -22,6 +24,21 @@ impl Face {
     }
 }
 
+/// Порог повреждения штрих-кода: при `damage >= BARCODE_FAIL_THRESHOLD`
+/// считывание всегда возвращает неудачу.
+pub const BARCODE_FAIL_THRESHOLD: f32 = 0.5;
+
+/// Минимальный косинус угла между нормалью штрих-кода и мировой вертикалью,
+/// при котором сканер «видит» код (соответствует отклонению примерно до 30°).
+pub const SCAN_UP_MIN_COS: f32 = 0.866;
+
+/// Шанс повредить штрих-код при одном вызове `manipulate`.
+pub const MANIPULATE_DAMAGE_CHANCE: f32 = 0.05;
+
+/// Диапазон повреждения за одну неудачную манипуляцию (доля от 1).
+pub const MANIPULATE_DAMAGE_MIN: f32 = 0.05;
+pub const MANIPULATE_DAMAGE_MAX: f32 = 0.30;
+
 /// Положение штрих-кода на объекте.
 #[derive(Debug, Clone)]
 pub struct Barcode {
@@ -31,6 +48,37 @@ pub struct Barcode {
     pub local_position: Vec3,
     /// Размер наклейки (ширина × высота).
     pub size: Vec2,
+    /// Внешняя нормаль поверхности в точке наклейки (локальные координаты).
+    pub normal: Vec3,
+    /// Накопленное повреждение: 0 — целый, 1 — полностью уничтожен.
+    pub damage: f32,
+}
+
+impl Barcode {
+    /// Добавляет повреждение, суммарное значение ограничено `[0, 1]`.
+    pub fn apply_damage(&mut self, amount: f32) {
+        self.damage = (self.damage + amount).clamp(0.0, 1.0);
+    }
+
+    /// Вероятность успешного считывания (без учёта ориентации):
+    /// линейно падает от 1 при `damage = 0` до 0 на пороге
+    /// [`BARCODE_FAIL_THRESHOLD`]; выше порога — всегда 0.
+    pub fn read_probability(&self) -> f32 {
+        if self.damage >= BARCODE_FAIL_THRESHOLD {
+            0.0
+        } else {
+            1.0 - self.damage / BARCODE_FAIL_THRESHOLD
+        }
+    }
+}
+
+/// Причина неудачного считывания штрих-кода.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScanError {
+    /// Штрих-код не находится наверху объекта — сканер его не видит.
+    BarcodeNotUp,
+    /// Код виден, но считать не удалось (повреждение).
+    ReadFailed,
 }
 
 /// Условия вращения для `manipulate`.
@@ -70,6 +118,9 @@ pub trait Tovar {
     /// Положение штрих-кода.
     fn barcode(&self) -> &Barcode;
 
+    /// Изменяемый доступ к штрих-коду (повреждение при манипуляциях).
+    fn barcode_mut(&mut self) -> &mut Barcode;
+
     /// Масса, кг.
     fn mass(&self) -> f32;
 
@@ -83,11 +134,41 @@ pub trait Tovar {
     /// момент `torque` в течение `duration` секунд даёт угловое ускорение
     /// α = τ / I; скорость ограничивается `max_angular_speed` и гасится
     /// демпфированием после снятия момента.
+    ///
+    /// С вероятностью [`MANIPULATE_DAMAGE_CHANCE`] (5 %) манипуляция
+    /// повреждает штрих-код на случайную долю из диапазона
+    /// [`MANIPULATE_DAMAGE_MIN`]..[`MANIPULATE_DAMAGE_MAX`].
     fn manipulate(&mut self, conditions: ManipulateConditions) {
+        if rng::chance(MANIPULATE_DAMAGE_CHANCE) {
+            self.barcode_mut()
+                .apply_damage(rng::range_f32(MANIPULATE_DAMAGE_MIN, MANIPULATE_DAMAGE_MAX));
+        }
         self.body_mut().active_manipulation = Some(ActiveManipulation {
             conditions,
             elapsed: 0.0,
         });
+    }
+
+    /// Пытается считать штрих-код у объекта с мировым положением `transform`.
+    ///
+    /// Сначала проверяется, что код находится наверху: мировая нормаль
+    /// наклейки должна отклоняться от вертикали не сильнее, чем допускает
+    /// [`SCAN_UP_MIN_COS`], иначе — [`ScanError::BarcodeNotUp`]. Затем
+    /// разыгрывается само считывание: вероятность успеха
+    /// ([`Barcode::read_probability`]) падает с ростом повреждения, а при
+    /// повреждении не ниже [`BARCODE_FAIL_THRESHOLD`] равна нулю —
+    /// [`ScanError::ReadFailed`].
+    fn scan(&self, transform: &Transform) -> Result<(), ScanError> {
+        let barcode = self.barcode();
+        let world_normal = transform.rotation * barcode.normal;
+        if world_normal.dot(Vec3::Y) < SCAN_UP_MIN_COS {
+            return Err(ScanError::BarcodeNotUp);
+        }
+        if rng::chance(barcode.read_probability()) {
+            Ok(())
+        } else {
+            Err(ScanError::ReadFailed)
+        }
     }
 
     /// Толкает объект в сторону `direction` с заданной силой:

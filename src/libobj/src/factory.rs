@@ -2,11 +2,13 @@
 //!
 //! [`TovarKind`] перечисляет виды создаваемых объектов, [`TovarFactory`] —
 //! интерфейс фабрики, [`ParallelogramFactory`] — конкретная фабрика,
-//! создающая коробки и конверты на основе [`ParallelogramTovar`].
+//! создающая коробки и конверты на основе [`ParallelogramTovar`],
+//! [`CylinderFactory`] — фабрика цилиндрических товаров ([`CylinderTovar`]).
 
 use bevy::ecs::component::Mutable;
 use bevy::prelude::*;
 
+use crate::cylinder::CylinderTovar;
 use crate::parallelogram::ParallelogramTovar;
 use crate::tovar::Tovar;
 
@@ -82,6 +84,44 @@ impl TovarFactory for ParallelogramFactory {
     }
 }
 
+/// Конкретная фабрика цилиндрических товаров.
+///
+/// Хранит радиус `radius`, высоту `height` (ось цилиндра — Y) и массу
+/// `mass`. [`TovarKind::Korobka`] — полноценный цилиндр (банка, туба),
+/// [`TovarKind::Konvert`] — тот же цилиндр с высотой, стремящейся к нулю
+/// (плоский диск); штрих-код у него ложится на торец-плоскость.
+#[derive(Debug, Clone)]
+pub struct CylinderFactory {
+    pub radius: f32,
+    pub height: f32,
+    pub mass: f32,
+}
+
+impl Default for CylinderFactory {
+    fn default() -> Self {
+        Self {
+            radius: 0.45,
+            height: 0.9,
+            mass: 1.5,
+        }
+    }
+}
+
+impl TovarFactory for CylinderFactory {
+    type Object = CylinderTovar;
+
+    fn create(&self, kind: TovarKind) -> CylinderTovar {
+        match kind {
+            TovarKind::Korobka => CylinderTovar::new(self.radius, self.height, self.mass),
+            TovarKind::Konvert => CylinderTovar::new(
+                self.radius,
+                KONVERT_HEIGHT,
+                self.mass * KONVERT_MASS_RATIO,
+            ),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,6 +173,29 @@ mod tests {
         }
         let factory = ParallelogramFactory::default();
         let obj = make(&factory, TovarKind::Konvert);
-        assert_eq!(obj.barcode().face_index, 0);
+        assert!(obj.barcode().face_index < obj.faces().len());
+        assert_eq!(obj.barcode().damage, 0.0);
+    }
+
+    /// У конверта пригодны только большие грани — узкие боковины (высота
+    /// стремится к нулю) не вмещают считываемый штрих-код.
+    #[test]
+    fn konvert_barcode_lies_on_large_face() {
+        let factory = ParallelogramFactory::default();
+        for _ in 0..50 {
+            let konvert = factory.create(TovarKind::Konvert);
+            let name = konvert.faces()[konvert.barcode().face_index].name;
+            assert!(name == "front" || name == "back", "{name}");
+        }
+    }
+
+    #[test]
+    fn cylinder_factory_kinds() {
+        let factory = CylinderFactory::default();
+        let korobka = factory.create(TovarKind::Korobka);
+        let konvert = factory.create(TovarKind::Konvert);
+        assert!(konvert.mass() < korobka.mass());
+        // Диск-конверт: штрих-код на торце-плоскости.
+        assert!(konvert.barcode().normal.y.abs() > 0.9);
     }
 }
