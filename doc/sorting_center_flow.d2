@@ -1,74 +1,96 @@
-# Сортировочный центр — сквозной поток (кроссдок, без хранения)
+# Сортировочный центр
 # Вход 100 000 товаров/ч -> выход 100 000 товаров/ч, 400 направлений отправки
+# 🎲 означает стохастическую точку симуляции; в скобках отображено имя параметра конфига (TOML)
+# где p - это процентная метка
+# где t метка - это время в сек.
 
 direction: down
 
+props: "0. Генерация свойств товара (в момент прибытия машины)" {
+  style.fill: "#fef3ff"
+  # В условии сказано, что направления неравнозначны)
+  gen: "🎲 Направление (Подчиняется распределению Парето, т.е. условно закону 80/20) (dir_pareto)\n🎲 Форма: коробка/цилиндр/пакет/округлая (Генератор разыгрывает категорию с заданными долями) (shape_mix)\n🎲 Качество штрихкода (bc_quality)\nСвойства определяют вероятности на всех участках ниже"
+}
+
 intake: "1. Приёмка" {
   style.fill: "#dbeeff"
-  truck_in: "Разгрузка машины\n(185 палет/ч)"
-  pallet_buffer: "Буфер приёмки палет" { shape: cylinder }
-  unwrap: "Снятие стрейч-плёнки\nи упаковочной ленты"
-  ktya_move: "Снятие КТЯ с палеты\n+ транспортировка до сортировки"
-  ktya_open: "Вскрытие КТЯ\n(~3700 КТЯ/ч)"
+  truck_in: "Разгрузка машины (185 палет/ч)\n🎲 интервалы прибытия (arr_truck_in)\n🎲 время разгрузки (t_unload)"
+  pallet_buffer: "Буфер приёмки палет" {shape: cylinder}
+  unwrap: "Снятие стрейч-плёнки и ленты\n🎲 повреждение КТЯ (p_dmg_unwrap)"
+  # Механика в симуляции: конвейерный участок работает, через случайное время (эксп. распределение со сред. знач.) он встаёт и стоит случайное время устранения, а затем снова работает
+  ktya_move: "Снятие КТЯ с палеты\n+ транспортировка до сортировки\n(магистральный конвейер / AMR)\n🎲 затор контура (Среднее время между отказами + Среднее время ремонта)"
+  ktya_open: "Вскрытие КТЯ (3700 КТЯ/ч)\n🎲 время вскрытия (t_open)"
+
+  waste: "Пресс / вывоз отходов\nупаковки (стрейч, лента)"
 
   truck_in -> pallet_buffer -> unwrap -> ktya_move -> ktya_open
+  unwrap -> waste
 }
+
+props.gen -> intake.truck_in: "свойства присваиваются при генерации\nмашины: каждый товар рождается\nв КТЯ уже со своими атрибутами" {style.stroke-dash: 3}
 
 identify: "2. Идентификация" {
   style.fill: "#fff6cf"
-  singulate: "Синглятор / bin-picking\n(навал -> поштучно)"
-  scan: "Сканер-тоннель\n(многоракурсный)\n+ весогабарит"
-  gate: "Читается штрихкод\nи форма <= 320мм?" { shape: diamond }
+  ktya_stage: "Буфер вскрытых КТЯ\nу зоны загрузки" {shape: cylinder}
+  infeed: "Перекладка товаров на инфид\n(оператор 1000 тов/ч x 10 на сортер\nлибо автозагрузка)\n🎲 темп перекладки (t_infeed)\nМетрика: простой оператора / сортера"
+  singulate: "Синглятор / bin-picking\n(навал -> поштучно)\n🎲 неудача сингуляции (p_singul_retry)"
+  scan: "Сканер-тоннель + весогабарит\n🎲 no-read (p_noread, зависит от формы)"
+  gate: "Читается штрихкод\nи форма <= 320мм?" {shape: diamond}
 
+  # вот тут можно настроить кол-во раз и т.п.
+  ktya_stage -> infeed -> singulate
+  singulate -> singulate: "🎲 повторный заход" {style.stroke-dash: 3}
   singulate -> scan -> gate
 }
 
-intake.ktya_open -> identify.singulate: "товары"
+intake.ktya_open -> identify.ktya_stage: "товары в открытых КТЯ\n(магистральный конвейер)"
 
 retry: "Повторный прогон" {
   style.fill: "#eeeeee"
-  reorient: "Смена ориентации\n(вибрация/физика конвейера)"
+  reorient: "Смена ориентации\n(вибрация/физика конвейера)\n🎲 успех попытки (p_retry_success)\nN попыток <= N_retry"
 }
 
 sortA: "3а. Сортируемый поток (до 400 направлений)" {
   style.fill: "#e0f7e0"
-  autosort: "Автосортировка"
+  autosort: "Автосортировка\n🎲 misload (p_misload)\n🎲 падение с ленты (p_fall)\n🎲 отказ сортера (похожая симуляция как в заторе контура)"
   empty_box: "Подача пустого КТЯ\nна точку направления"
-  fill: "Контроль заполненности\n+ уплотнение"
+  fillctl: "Контроль заполненности + уплотнение\n🎲 товаров в КТЯ (fill_dist)"
   pickup: "Съём заполненного КТЯ"
-  seal_move: "Транспортировка до заклейки"
-  seal: "Заклейка"
-  to_buffer: "Транспортировка\nдо буфера отгрузки"
-  consolidate: "Вторичная сортировка:\nКТЯ по направлениям на палету\n(неск. направлений/палета)"
-  ship_buffer: "Буфер отгрузки\n(палеты КТЯ)" { shape: cylinder }
+  seal_move: "Транспортировка до заклейки\n🎲 затор (время на починку + время между отказами)"
+  seal: "Заклейка\n🎲 брак заклейки (p_seal_fail)"
+  to_buffer: "Транспортировка до буфера отгрузки\n(AMR / конвейер)"
+  consolidate: "Вторичная сортировка:\nКТЯ по направлениям на палету\n🎲 время накопления 20 КТЯ/направление (dir_pareto)"
+  ship_buffer: "Буфер отгрузки\n(палеты КТЯ)" {shape: cylinder}
 
-  autosort -> fill
-  empty_box -> fill
-  fill -> pickup -> seal_move -> seal -> to_buffer -> consolidate -> ship_buffer
+  autosort -> fillctl
+  empty_box -> fillctl
+  seal -> seal: "🎲 переклейка" {style.stroke-dash: 3}
+  fillctl -> pickup -> seal_move -> seal -> to_buffer -> consolidate -> ship_buffer
 }
 
 sortB: "3б. Nonsort / крупногабарит" {
   style.fill: "#ffe6cc"
-  manual: "Ручная сортировка\nпо адресным ячейкам"
+  manual: "Ручная сортировка по адресным ячейкам\n🎲 время операции (логнормальное распределение) (t_manual)\n🎲 ошибка адресации (p_addr_err)"
   rollcage: "Упаковка в роллкейдж"
-  ship_buffer: "Буфер отгрузки\n(роллкейджи)" { shape: cylinder }
+  ship_buffer: "Буфер отгрузки\n(роллкейджи)" {shape: cylinder}
 
   manual -> rollcage -> ship_buffer
 }
 
 identify.gate -> sortA.autosort: "да"
-identify.gate -> retry.reorient: "не считан,\nформа допускает переориентацию"
-identify.gate -> sortB.manual: "форма объективно не подходит\n(>320мм / КГТ)"
+identify.gate -> retry.reorient: "не считан, форма допускает\nпереориентацию (p_retry_branch)"
+identify.gate -> sortB.manual: "форма объективно не подходит\n>320мм / КГТ (p_nonsort)"
 retry.reorient -> identify.scan: "повторная попытка"
-retry.reorient -> sortB.manual: "N попыток исчерпано"
+retry.reorient -> sortB.manual: "N_retry исчерпано"
+sortA.autosort -> sortB.manual: "возвратный поток:\nmisload + упавшие товары" {style.stroke: "#cc0000"}
 
 tare: "4. Оборотная тара (входные КТЯ)" {
   style.fill: "#ece0ff"
   emptied: "Опустевший входной КТЯ"
-  check: "Годен?" { shape: diamond }
-  reuse_pool: "Пул годной тары (~80%)"
-  scrap: "Брак (~20%) -> вывоз"
-  new_box: "Машина производства\nновых КТЯ"
+  check: "Годен?\n🎲 брак тары (p_scrap = 20%)" {shape: diamond}
+  reuse_pool: "Пул годной тары (~80%)" {shape: cylinder}
+  scrap: "Брак -> вывоз"
+  new_box: "Машина производства новых КТЯ\n🎲 отказы (время между отказами + время на починку)"
 
   emptied -> check
   check -> reuse_pool: "да"
@@ -77,22 +99,24 @@ tare: "4. Оборотная тара (входные КТЯ)" {
 }
 
 intake.ktya_open -> tare.emptied: "пустой короб\nпосле выемки товаров"
-tare.reuse_pool -> sortA.empty_box: "пустая тара"
+tare.reuse_pool -> sortA.empty_box: "пустая тара\n(метрика: дефицит пула при пиках)"
 
 pallets: "5. Оборот входных палет" {
   style.fill: "#f0f0f0"
-  freed: "Освободившаяся входная палета"
+  freed: "Освободившаяся входная палета" {shape: cylinder}
 }
 intake.ktya_move -> pallets.freed
 pallets.freed -> sortA.consolidate: "переиспользование\n(допущение модели)"
 
 dock: "6. Отгрузка" {
   style.fill: "#ffd9d9"
-  gates: "24 ворот отгрузки"
-  truck_out: "Грузовик\n16 палет КТЯ + 16 роллкейджей\n(погрузка 2ч)"
+  gates: "24 ворот отгрузки\n🎲 время погрузки (+- 2ч разброс) (t_load)\n🎲 прибытие магистральных машин (arr_truck_out)\nМетрика: загрузка ворот, очередь машин"
+  truck_out: "Грузовик\n16 палет КТЯ + 16 роллкейджей\n(пустые роллкейджи возвращаются\nобратными рейсами)"
 
   gates -> truck_out
 }
 
 sortA.ship_buffer -> dock.gates
 sortB.ship_buffer -> dock.gates
+
+sortA.fillctl -> tare.scrap: "повреждённые КТЯ у сортера\n🎲 (p_kty_dmg_sort)"
