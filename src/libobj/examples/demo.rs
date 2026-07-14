@@ -1,4 +1,6 @@
-//! Демо: товары (параллелограмм и цилиндр) из примитивов Bevy.
+//! Демо: товары из примитивов Bevy — простые (параллелограмм, цилиндр)
+//! и составные (лампа, стол, гантель). Объекты падают под гравитацией
+//! и сталкиваются с полом по импульсной формуле твёрдого тела.
 //!
 //! Управление:
 //!   R — manipulate: вращение вокруг мировой оси Y (момент 4 Н·м, 1.5 с)
@@ -11,8 +13,9 @@
 use bevy::ecs::component::Mutable;
 use bevy::prelude::*;
 use libobj::{
-    CylinderFactory, CylinderTovar, ManipulateConditions, ParallelogramFactory,
-    ParallelogramTovar, ScanError, Tovar, TovarFactory, TovarKind, TovarPhysicsPlugin,
+    CylinderFactory, CylinderTovar, DumbbellTovar, LampTovar, ManipulateConditions,
+    ParallelogramFactory, ParallelogramTovar, ScanError, TableTovar, Tovar, TovarFactory,
+    TovarKind, TovarPhysicsPlugin,
 };
 
 fn main() {
@@ -20,12 +23,18 @@ fn main() {
         .add_plugins(DefaultPlugins)
         .add_plugins(TovarPhysicsPlugin::<ParallelogramTovar>::default())
         .add_plugins(TovarPhysicsPlugin::<CylinderTovar>::default())
+        .add_plugins(TovarPhysicsPlugin::<LampTovar>::default())
+        .add_plugins(TovarPhysicsPlugin::<TableTovar>::default())
+        .add_plugins(TovarPhysicsPlugin::<DumbbellTovar>::default())
         .add_systems(Startup, setup)
         .add_systems(
             Update,
             (
                 keyboard_control::<ParallelogramTovar>,
                 keyboard_control::<CylinderTovar>,
+                keyboard_control::<LampTovar>,
+                keyboard_control::<TableTovar>,
+                keyboard_control::<DumbbellTovar>,
             ),
         )
         .run();
@@ -39,7 +48,7 @@ fn setup(
     // Камера и свет.
     commands.spawn((
         Camera3d::default(),
-        Transform::from_xyz(0.0, 2.8, 7.5).looking_at(Vec3::new(0.0, 0.8, 0.0), Vec3::Y),
+        Transform::from_xyz(0.0, 4.5, 11.0).looking_at(Vec3::new(0.0, 0.8, 0.0), Vec3::Y),
     ));
     commands.spawn((
         DirectionalLight {
@@ -60,21 +69,21 @@ fn setup(
         })),
     ));
 
-    // Товары создают абстрактные фабрики: коробка, конверт (высота
-    // стремится к нулю) и цилиндр. Штрих-код у каждого — на случайном
-    // считываемом месте.
+    // Простые товары создают абстрактные фабрики: коробка, конверт
+    // (высота стремится к нулю) и цилиндр. Штрих-код у каждого — на
+    // случайном считываемом месте.
     let parallelograms = ParallelogramFactory::default();
     parallelograms.create(TovarKind::Korobka).spawn(
         &mut commands,
         &mut meshes,
         &mut materials,
-        Transform::from_xyz(-2.2, 1.0, 0.0),
+        Transform::from_xyz(-5.5, 1.5, 0.0),
     );
     parallelograms.create(TovarKind::Konvert).spawn(
         &mut commands,
         &mut meshes,
         &mut materials,
-        Transform::from_xyz(0.0, 1.0, 0.0),
+        Transform::from_xyz(-3.3, 1.5, 0.0),
     );
 
     let cylinders = CylinderFactory::default();
@@ -82,7 +91,28 @@ fn setup(
         &mut commands,
         &mut meshes,
         &mut materials,
-        Transform::from_xyz(2.2, 1.0, 0.0),
+        Transform::from_xyz(-1.1, 1.5, 0.0),
+    );
+
+    // Составные товары: лампа, стол и гантель — каждый из нескольких
+    // примитивов, со своим местом штрих-кода.
+    LampTovar::standard(3.0).spawn(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        Transform::from_xyz(1.1, 1.5, 0.0),
+    );
+    TableTovar::standard(8.0).spawn(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        Transform::from_xyz(3.3, 1.5, 0.0),
+    );
+    DumbbellTovar::standard(5.0).spawn(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        Transform::from_xyz(5.5, 1.5, 0.0),
     );
 
     // Подсказка на экране.

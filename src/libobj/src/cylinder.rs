@@ -246,6 +246,13 @@ impl Tovar for CylinderTovar {
         self.mass
     }
 
+    /// Опорная точка сплошного цилиндра — аналитически, с учётом кривизны
+    /// бока (а не по вершинам сегментной аппроксимации).
+    fn support(&self, dir: Vec3) -> Vec3 {
+        let radial = Vec3::new(dir.x, 0.0, dir.z).normalize_or_zero() * self.radius;
+        radial + Vec3::Y * (self.height / 2.0 * dir.y.signum())
+    }
+
     /// Сплошной цилиндр: I_y = m·r²/2, I_x = I_z = m·(3r² + h²)/12;
     /// проекция диагонального тензора на ось.
     fn moment_of_inertia(&self, axis: Vec3) -> f32 {

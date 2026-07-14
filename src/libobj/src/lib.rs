@@ -1,6 +1,14 @@
-//! `libobj` — интерфейс «товар» ([`Tovar`]) и его наследники:
-//! параллелограмм ([`ParallelogramTovar`]) и цилиндр ([`CylinderTovar`])
-//! на примитивах Bevy.
+//! `libobj` — интерфейс «товар» ([`Tovar`]) и его наследники на
+//! примитивах Bevy:
+//!
+//! - простые: параллелограмм ([`ParallelogramTovar`]) и цилиндр
+//!   ([`CylinderTovar`]);
+//! - составные (несколько примитивов, см. [`composite`]): лампа
+//!   ([`LampTovar`] — цилиндр и два параллелепипеда), стол
+//!   ([`TableTovar`] — столешница и четыре ножки-цилиндра), гантель
+//!   ([`DumbbellTovar`] — гриф и два диска).
+//!
+//! Возможности:
 //!
 //! - [`Tovar::manipulate`] — вращает объект по заданным условиям в
 //!   соответствии с физикой (крутящий момент, момент инерции, демпфирование);
@@ -11,39 +19,55 @@
 //!   находится наверху объекта, затем разыгрывается успех; вероятность
 //!   падает с ростом повреждения ([`Barcode::damage`]), а при повреждении
 //!   не ниже [`BARCODE_FAIL_THRESHOLD`] считывание всегда неудачно;
-//! - у объекта хранятся его грани ([`Face`]) и штрих-код ([`Barcode`]),
-//!   который при создании клеится в случайное считываемое место: на
-//!   плоской грани — целиком внутри неё, на боку цилиндра — с ограничением
-//!   дуги изгиба;
+//! - штрих-код ([`Barcode`]) при создании клеится в случайное считываемое
+//!   место — у каждой формы своя логика размещения (плоская грань целиком,
+//!   бок цилиндра с ограничением дуги, основание лампы, столешница,
+//!   торец диска гантели);
+//! - у составных тел масса распределяется по объёмам примитивов, момент
+//!   инерции считается по теореме Штейнера, а столкновения используют
+//!   опорную функцию ([`Tovar::support`]) и полную импульсную формулу
+//!   твёрдого тела (плечо, вращательный член) — см. [`tovar`] и
+//!   [`composite`];
 //! - объекты создаются абстрактной фабрикой ([`TovarFactory`]) по виду
 //!   [`TovarKind`]: [`TovarKind::Korobka`] — полный объект,
 //!   [`TovarKind::Konvert`] — он же с высотой, стремящейся к нулю.
 //!
-//! Физику интегрирует [`TovarPhysicsPlugin`], generic по любому компоненту,
-//! реализующему [`Tovar`]:
+//! Физику (гравитация, интеграция, столкновение с полом) интегрирует
+//! [`TovarPhysicsPlugin`], generic по любому компоненту, реализующему
+//! [`Tovar`]:
 //!
 //! ```no_run
 //! use bevy::prelude::*;
-//! use libobj::{ParallelogramTovar, TovarPhysicsPlugin};
+//! use libobj::{LampTovar, ParallelogramTovar, TovarPhysicsPlugin};
 //!
 //! App::new()
 //!     .add_plugins(DefaultPlugins)
 //!     .add_plugins(TovarPhysicsPlugin::<ParallelogramTovar>::default())
+//!     .add_plugins(TovarPhysicsPlugin::<LampTovar>::default())
 //!     .run();
 //! ```
 
+pub mod composite;
 pub mod cylinder;
+pub mod dumbbell;
 pub mod factory;
+pub mod lamp;
 pub mod parallelogram;
 pub mod rng;
+pub mod table;
 pub mod tovar;
 
+pub use composite::{CompositeBody, Primitive};
 pub use cylinder::CylinderTovar;
+pub use dumbbell::DumbbellTovar;
 pub use factory::{
     CylinderFactory, ParallelogramFactory, TovarFactory, TovarKind, KONVERT_HEIGHT,
 };
+pub use lamp::LampTovar;
 pub use parallelogram::ParallelogramTovar;
+pub use table::TableTovar;
 pub use tovar::{
     ActiveManipulation, Barcode, Face, ManipulateConditions, RigidBody, ScanError, Tovar,
-    TovarPhysicsPlugin, BARCODE_FAIL_THRESHOLD, MANIPULATE_DAMAGE_CHANCE, SCAN_UP_MIN_COS,
+    TovarPhysicsPlugin, BARCODE_FAIL_THRESHOLD, FLOOR_Y, GRAVITY, MANIPULATE_DAMAGE_CHANCE,
+    RESTITUTION, SCAN_UP_MIN_COS,
 };

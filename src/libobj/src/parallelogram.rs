@@ -7,8 +7,9 @@
 use bevy::math::primitives::{Extrusion, Rectangle as RectPrimitive, Triangle2d};
 use bevy::prelude::*;
 
-use crate::rng;
-use crate::tovar::{Barcode, Face, RigidBody, Tovar};
+use crate::tovar::{
+    barcode_from_candidates, planar_barcode_placement, Barcode, Face, RigidBody, Tovar,
+};
 
 /// Размер наклейки относительно сторон грани (ширина × высота).
 const BARCODE_FRACTION: Vec2 = Vec2::new(0.4, 0.25);
@@ -183,75 +184,11 @@ fn random_barcode(faces: &[Face]) -> Barcode {
     let candidates: Vec<(usize, (Vec3, Vec2))> = faces
         .iter()
         .enumerate()
-        .filter_map(|(i, face)| barcode_placement(face).map(|p| (i, p)))
+        .filter_map(|(i, face)| {
+            planar_barcode_placement(face, BARCODE_FRACTION, MIN_BARCODE_EDGE).map(|p| (i, p))
+        })
         .collect();
-
-    if candidates.is_empty() {
-        // Вырожденный объект: крошечная наклейка в центре первой грани.
-        let face = &faces[0];
-        return Barcode {
-            face_index: 0,
-            local_position: face.center(),
-            size: Vec2::splat(MIN_BARCODE_EDGE),
-            normal: face.normal,
-            damage: 0.0,
-        };
-    }
-
-    let (face_index, (local_position, size)) =
-        candidates[rng::range_usize(candidates.len())].clone();
-    Barcode {
-        face_index,
-        local_position,
-        size,
-        normal: faces[face_index].normal,
-        damage: 0.0,
-    }
-}
-
-/// Случайное положение наклейки на грани-параллелограмме: `None`, если
-/// наклейка на этой грани получается слишком маленькой или не помещается.
-fn barcode_placement(face: &Face) -> Option<(Vec3, Vec2)> {
-    let origin = face.vertices[0];
-    let ea = face.vertices[1] - origin;
-    let eb = face.vertices[3] - origin;
-    let (la, lb) = (ea.length(), eb.length());
-    if la < 1e-6 || lb < 1e-6 {
-        return None;
-    }
-    // Синус угла между сторонами — для расстояний до наклонных краёв.
-    let sin = ea.cross(eb).length() / (la * lb);
-    if sin < 1e-3 {
-        return None;
-    }
-
-    let size = Vec2::new(la * BARCODE_FRACTION.x, lb * BARCODE_FRACTION.y);
-    if size.x < MIN_BARCODE_EDGE || size.y < MIN_BARCODE_EDGE {
-        return None;
-    }
-
-    // Оси наклейки: t — вдоль первого ребра, b — перпендикуляр в плоскости.
-    let t = ea / la;
-    let b = face.normal.cross(t);
-    let margin = 0.02 * la.min(lb);
-
-    // Опора (полуширина проекции) наклейки на нормали пар краёв грани:
-    // края вдоль eb имеют внутриплоскостную нормаль n_a, края вдоль ea — b.
-    let n_a = eb.cross(face.normal).normalize();
-    let sup_a = size.x / 2.0 * t.dot(n_a).abs() + size.y / 2.0 * b.dot(n_a).abs() + margin;
-    let sup_b = size.y / 2.0 + margin;
-
-    // Расстояние от точки с параметрами (u, v) до краёв грани:
-    // u·la·sin и (1−u)·la·sin — до краёв вдоль eb, аналогично по v.
-    let du = sup_a / (la * sin);
-    let dv = sup_b / (lb * sin);
-    if du >= 0.5 || dv >= 0.5 {
-        return None;
-    }
-
-    let u = rng::range_f32(du, 1.0 - du);
-    let v = rng::range_f32(dv, 1.0 - dv);
-    Some((origin + ea * u + eb * v, size))
+    barcode_from_candidates(candidates, faces)
 }
 
 /// Углы параллелограмма в XY, центрированные относительно центра масс.
@@ -315,6 +252,7 @@ impl Tovar for ParallelogramTovar {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rng;
     use crate::tovar::{
         ManipulateConditions, ScanError, BARCODE_FAIL_THRESHOLD, MANIPULATE_DAMAGE_MAX,
         MANIPULATE_DAMAGE_MIN,
