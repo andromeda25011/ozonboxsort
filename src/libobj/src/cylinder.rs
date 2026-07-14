@@ -277,12 +277,43 @@ impl Tovar for CylinderTovar {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tovar::ScanError;
 
     const RADIUS: f32 = 0.4;
     const HEIGHT: f32 = 1.0;
 
     fn sample() -> CylinderTovar {
         CylinderTovar::new(RADIUS, HEIGHT, 1.5)
+    }
+
+    /// Нормаль штрих-кода хранится в локальных координатах и потому
+    /// «приклеена» к объекту: мировая нормаль пересчитывается из текущего
+    /// поворота при каждом вызове `scan`, а не запоминается при создании.
+    /// Если бы `scan` сравнивал сохранённый вектор с вертикалью напрямую,
+    /// вторая проверка (объект докрутился после удара) не сработала бы.
+    #[test]
+    fn scan_normal_follows_current_rotation() {
+        rng::reseed(8);
+        // Цилиндр с кодом на боку: локальная нормаль наклейки горизонтальна.
+        let t = (0..100)
+            .map(|_| sample())
+            .find(|c| c.barcode().normal.y.abs() < 0.5)
+            .expect("за 100 созданий код должен выпасть на бок");
+        let n = t.barcode().normal;
+
+        // Объект повёрнут наклейкой вверх — код виден и читается.
+        let up = Transform::from_rotation(Quat::from_rotation_arc(n, Vec3::Y));
+        assert_eq!(t.scan(&up), Ok(()));
+
+        // Тот же объект докрутился (например, кувырок после столкновения
+        // с полом) ещё на ~115° вокруг мировой оси Z: актуальная мировая
+        // нормаль уже не смотрит вверх — скан обязан это заметить.
+        let spun = Transform::from_rotation(Quat::from_rotation_z(2.0) * up.rotation);
+        assert_eq!(t.scan(&spun), Err(ScanError::BarcodeNotUp));
+
+        // Локальная нормаль при этом не менялась — вращение объекта
+        // не «портит» сохранённые данные наклейки.
+        assert!((t.barcode().normal - n).length() < 1e-6);
     }
 
     #[test]
