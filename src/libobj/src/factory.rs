@@ -153,22 +153,93 @@ const LAMP_MASS: f32 = 3.0;
 const TABLE_MASS: f32 = 8.0;
 const DUMBBELL_MASS: f32 = 5.0;
 
-/// Параметризованный фабричный метод: принимает элемент перечисления
-/// [`TovarShape`] и возвращает готовый объект-товар с типовыми размерами.
+/// Параметризованный фабричный метод: первым аргументом принимает вид
+/// объекта — элемент перечисления [`TovarShape`], остальными — параметры
+/// создания (`params`), и возвращает готовый объект-товар.
 ///
 /// Возвращается трейт-объект `Box<dyn Tovar>` — вызывающий код работает
 /// с объектом только через интерфейс [`Tovar`] и не зависит от
-/// конкретного типа. Простые формы делегируются конкретным фабрикам
-/// ([`ParallelogramFactory`], [`CylinderFactory`]) с параметрами по
-/// умолчанию, составные — их стандартным конструкторам `standard`.
-pub fn create_tovar(shape: TovarShape) -> Box<dyn Tovar> {
+/// конкретного типа.
+///
+/// `params` — размеры и масса в порядке аргументов конструктора формы;
+/// хвост можно опустить (`&[]` — целиком типовые размеры), недостающие
+/// значения берутся по умолчанию. Лишние параметры — ошибка (паника).
+/// Порядок по формам:
+///
+/// - [`TovarShape::Korobka`] / [`TovarShape::Konvert`]:
+///   `[edge_a.x, edge_a.y, edge_b.x, edge_b.y, height, mass]`; у конверта
+///   высота всё равно [`KONVERT_HEIGHT`], а масса — доля
+///   [`KONVERT_MASS_RATIO`] от переданной;
+/// - [`TovarShape::Cylinder`]: `[radius, height, mass]`;
+/// - [`TovarShape::Lamp`]: `[base_half.x, base_half.y, base_half.z,
+///   stem_radius, stem_height, shade_half.x, shade_half.y, shade_half.z,
+///   mass]`;
+/// - [`TovarShape::Table`]: `[top_half.x, top_half.y, top_half.z,
+///   leg_radius, leg_height, mass]`;
+/// - [`TovarShape::Dumbbell`]: `[bar_radius, bar_length, disc_radius,
+///   disc_thickness, mass]`.
+pub fn create_tovar(shape: TovarShape, params: &[f32]) -> Box<dyn Tovar> {
+    let expected = match shape {
+        TovarShape::Korobka | TovarShape::Konvert => 6,
+        TovarShape::Cylinder => 3,
+        TovarShape::Lamp => 9,
+        TovarShape::Table => 6,
+        TovarShape::Dumbbell => 5,
+    };
+    assert!(
+        params.len() <= expected,
+        "{shape:?}: передано {} параметров, форма принимает не более {expected}",
+        params.len()
+    );
+    // i-й параметр или значение по умолчанию, если хвост опущен.
+    let p = |i: usize, default: f32| params.get(i).copied().unwrap_or(default);
+
     match shape {
-        TovarShape::Korobka => Box::new(ParallelogramFactory::default().create(TovarKind::Korobka)),
-        TovarShape::Konvert => Box::new(ParallelogramFactory::default().create(TovarKind::Konvert)),
-        TovarShape::Cylinder => Box::new(CylinderFactory::default().create(TovarKind::Korobka)),
-        TovarShape::Lamp => Box::new(LampTovar::standard(LAMP_MASS)),
-        TovarShape::Table => Box::new(TableTovar::standard(TABLE_MASS)),
-        TovarShape::Dumbbell => Box::new(DumbbellTovar::standard(DUMBBELL_MASS)),
+        TovarShape::Korobka | TovarShape::Konvert => {
+            let d = ParallelogramFactory::default();
+            let factory = ParallelogramFactory {
+                edge_a: Vec2::new(p(0, d.edge_a.x), p(1, d.edge_a.y)),
+                edge_b: Vec2::new(p(2, d.edge_b.x), p(3, d.edge_b.y)),
+                height: p(4, d.height),
+                mass: p(5, d.mass),
+            };
+            let kind = if shape == TovarShape::Korobka {
+                TovarKind::Korobka
+            } else {
+                TovarKind::Konvert
+            };
+            Box::new(factory.create(kind))
+        }
+        TovarShape::Cylinder => {
+            let d = CylinderFactory::default();
+            let factory = CylinderFactory {
+                radius: p(0, d.radius),
+                height: p(1, d.height),
+                mass: p(2, d.mass),
+            };
+            Box::new(factory.create(TovarKind::Korobka))
+        }
+        // Размеры по умолчанию у составных форм — как в их `standard`.
+        TovarShape::Lamp => Box::new(LampTovar::new(
+            Vec3::new(p(0, 0.45), p(1, 0.06), p(2, 0.35)),
+            p(3, 0.05),
+            p(4, 0.7),
+            Vec3::new(p(5, 0.3), p(6, 0.18), p(7, 0.22)),
+            p(8, LAMP_MASS),
+        )),
+        TovarShape::Table => Box::new(TableTovar::new(
+            Vec3::new(p(0, 0.7), p(1, 0.05), p(2, 0.5)),
+            p(3, 0.06),
+            p(4, 0.6),
+            p(5, TABLE_MASS),
+        )),
+        TovarShape::Dumbbell => Box::new(DumbbellTovar::new(
+            p(0, 0.05),
+            p(1, 0.7),
+            p(2, 0.28),
+            p(3, 0.12),
+            p(4, DUMBBELL_MASS),
+        )),
     }
 }
 
@@ -252,7 +323,7 @@ mod tests {
             TovarShape::Dumbbell,
         ];
         for shape in shapes {
-            let tovar = create_tovar(shape);
+            let tovar = create_tovar(shape, &[]);
             assert!(tovar.mass() > 0.0, "{shape:?}");
             assert!(!tovar.faces().is_empty(), "{shape:?}");
             assert!(
@@ -266,11 +337,40 @@ mod tests {
     /// Возвращённый трейт-объект работает через методы [`Tovar`].
     #[test]
     fn create_tovar_object_is_usable_through_trait() {
-        let mut tovar = create_tovar(TovarShape::Dumbbell);
+        let mut tovar = create_tovar(TovarShape::Dumbbell, &[]);
         let mass = tovar.mass();
         tovar.noise(Vec3::X, 2.0);
         let dv = tovar.body().linear_velocity.x;
         assert!((dv - 2.0 / mass).abs() < 1e-5);
+    }
+
+    /// Переданные параметры переопределяют размеры и массу по умолчанию.
+    #[test]
+    fn create_tovar_applies_params() {
+        // Полный набор: радиус, высота, масса.
+        let tovar = create_tovar(TovarShape::Cylinder, &[0.2, 1.4, 7.0]);
+        assert!((tovar.mass() - 7.0).abs() < 1e-6);
+        assert!((tovar.support(Vec3::X).x - 0.2).abs() < 1e-4);
+        assert!((tovar.support(Vec3::Y).y - 0.7).abs() < 1e-4);
+
+        // Частичный набор: задан только радиус, остальное — по умолчанию.
+        let d = CylinderFactory::default();
+        let tovar = create_tovar(TovarShape::Cylinder, &[0.1]);
+        assert!((tovar.mass() - d.mass).abs() < 1e-6);
+        assert!((tovar.support(Vec3::X).x - 0.1).abs() < 1e-4);
+        assert!((tovar.support(Vec3::Y).y - d.height / 2.0).abs() < 1e-4);
+
+        // Коробка: высота — пятый параметр, масса — шестой.
+        let tovar = create_tovar(TovarShape::Korobka, &[1.0, 0.0, 0.0, 1.0, 0.8, 3.0]);
+        assert!((tovar.mass() - 3.0).abs() < 1e-6);
+        assert!((tovar.support(Vec3::Z).z - 0.4).abs() < 1e-4);
+    }
+
+    /// Лишние параметры — ошибка, а не молчаливое игнорирование.
+    #[test]
+    #[should_panic]
+    fn create_tovar_rejects_extra_params() {
+        create_tovar(TovarShape::Cylinder, &[0.2, 1.4, 7.0, 9.9]);
     }
 
     #[test]
