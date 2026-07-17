@@ -1,5 +1,3 @@
 .obsidian/
 
-# Локальные правки, возможно появятся позже в репозитории
-doc/test_specification.md
-doc/spec_edits.md
+src/libobj/target
