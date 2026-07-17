@@ -30,7 +30,10 @@
 //!   [`composite`];
 //! - объекты создаются абстрактной фабрикой ([`TovarFactory`]) по виду
 //!   [`TovarKind`]: [`TovarKind::Korobka`] — полный объект,
-//!   [`TovarKind::Konvert`] — он же с высотой, стремящейся к нулю.
+//!   [`TovarKind::Konvert`] — он же с высотой, стремящейся к нулю;
+//! - параметризованный фабричный метод ([`create_tovar`]) принимает
+//!   элемент перечисления [`TovarShape`] (все формы, включая составные)
+//!   и возвращает готовый объект как трейт-объект `Box<dyn Tovar>`.
 //!
 //! Физику (гравитация, интеграция, столкновение с полом) интегрирует
 //! [`TovarPhysicsPlugin`], generic по любому компоненту, реализующему
@@ -61,7 +64,8 @@ pub use composite::{CompositeBody, Primitive};
 pub use cylinder::CylinderTovar;
 pub use dumbbell::DumbbellTovar;
 pub use factory::{
-    CylinderFactory, ParallelogramFactory, TovarFactory, TovarKind, KONVERT_HEIGHT,
+    create_tovar, CylinderFactory, ParallelogramFactory, TovarFactory, TovarKind, TovarShape,
+    KONVERT_HEIGHT,
 };
 pub use lamp::LampTovar;
 pub use parallelogram::ParallelogramTovar;

@@ -4,12 +4,20 @@
 //! интерфейс фабрики, [`ParallelogramFactory`] — конкретная фабрика,
 //! создающая коробки и конверты на основе [`ParallelogramTovar`],
 //! [`CylinderFactory`] — фабрика цилиндрических товаров ([`CylinderTovar`]).
+//!
+//! Помимо абстрактной фабрики есть параметризованный фабричный метод
+//! [`create_tovar`]: принимает элемент перечисления [`TovarShape`]
+//! (все формы библиотеки, включая составные) и возвращает готовый
+//! объект как трейт-объект `Box<dyn Tovar>`.
 
 use bevy::ecs::component::Mutable;
 use bevy::prelude::*;
 
 use crate::cylinder::CylinderTovar;
+use crate::dumbbell::DumbbellTovar;
+use crate::lamp::LampTovar;
 use crate::parallelogram::ParallelogramTovar;
+use crate::table::TableTovar;
 use crate::tovar::Tovar;
 
 /// Вид создаваемого объекта.
@@ -122,6 +130,48 @@ impl TovarFactory for CylinderFactory {
     }
 }
 
+/// Форма товара для параметризованного фабричного метода [`create_tovar`]:
+/// перечисляет все виды объектов библиотеки, включая составные.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TovarShape {
+    /// Коробка — параллелограммный товар ([`ParallelogramTovar`]).
+    Korobka,
+    /// Конверт — коробка с высотой, стремящейся к нулю.
+    Konvert,
+    /// Цилиндр ([`CylinderTovar`]): банка, туба.
+    Cylinder,
+    /// Лампа ([`LampTovar`]): основание, стойка, плафон.
+    Lamp,
+    /// Стол ([`TableTovar`]): столешница и четыре ножки.
+    Table,
+    /// Гантель ([`DumbbellTovar`]): гриф и два диска.
+    Dumbbell,
+}
+
+/// Массы составных товаров по умолчанию, кг.
+const LAMP_MASS: f32 = 3.0;
+const TABLE_MASS: f32 = 8.0;
+const DUMBBELL_MASS: f32 = 5.0;
+
+/// Параметризованный фабричный метод: принимает элемент перечисления
+/// [`TovarShape`] и возвращает готовый объект-товар с типовыми размерами.
+///
+/// Возвращается трейт-объект `Box<dyn Tovar>` — вызывающий код работает
+/// с объектом только через интерфейс [`Tovar`] и не зависит от
+/// конкретного типа. Простые формы делегируются конкретным фабрикам
+/// ([`ParallelogramFactory`], [`CylinderFactory`]) с параметрами по
+/// умолчанию, составные — их стандартным конструкторам `standard`.
+pub fn create_tovar(shape: TovarShape) -> Box<dyn Tovar> {
+    match shape {
+        TovarShape::Korobka => Box::new(ParallelogramFactory::default().create(TovarKind::Korobka)),
+        TovarShape::Konvert => Box::new(ParallelogramFactory::default().create(TovarKind::Konvert)),
+        TovarShape::Cylinder => Box::new(CylinderFactory::default().create(TovarKind::Korobka)),
+        TovarShape::Lamp => Box::new(LampTovar::standard(LAMP_MASS)),
+        TovarShape::Table => Box::new(TableTovar::standard(TABLE_MASS)),
+        TovarShape::Dumbbell => Box::new(DumbbellTovar::standard(DUMBBELL_MASS)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -187,6 +237,40 @@ mod tests {
             let name = konvert.faces()[konvert.barcode().face_index].name;
             assert!(name == "front" || name == "back", "{name}");
         }
+    }
+
+    /// Параметризованный фабричный метод создаёт каждую форму из
+    /// перечисления, объект пригоден к использованию через интерфейс.
+    #[test]
+    fn create_tovar_builds_every_shape() {
+        let shapes = [
+            TovarShape::Korobka,
+            TovarShape::Konvert,
+            TovarShape::Cylinder,
+            TovarShape::Lamp,
+            TovarShape::Table,
+            TovarShape::Dumbbell,
+        ];
+        for shape in shapes {
+            let tovar = create_tovar(shape);
+            assert!(tovar.mass() > 0.0, "{shape:?}");
+            assert!(!tovar.faces().is_empty(), "{shape:?}");
+            assert!(
+                tovar.barcode().face_index < tovar.faces().len(),
+                "{shape:?}"
+            );
+            assert_eq!(tovar.barcode().damage, 0.0, "{shape:?}");
+        }
+    }
+
+    /// Возвращённый трейт-объект работает через методы [`Tovar`].
+    #[test]
+    fn create_tovar_object_is_usable_through_trait() {
+        let mut tovar = create_tovar(TovarShape::Dumbbell);
+        let mass = tovar.mass();
+        tovar.noise(Vec3::X, 2.0);
+        let dv = tovar.body().linear_velocity.x;
+        assert!((dv - 2.0 / mass).abs() < 1e-5);
     }
 
     #[test]
