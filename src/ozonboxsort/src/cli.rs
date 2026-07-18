@@ -1,0 +1,573 @@
+//! Headless CLI: throughput / capacity runs without Bevy window.
+
+use std::path::PathBuf;
+use std::time::Instant;
+
+use crate::map::{demo_map, validate_map, Map, MapDocument};
+use crate::sim::{
+    CalendarDuration, SimCalendar, SimCommand, SimMetrics, SimParams, SimWorld, Speed,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scale {
+    Interactive,
+    Analytics,
+}
+
+impl Scale {
+    fn parse(s: &str) -> Result<Self, String> {
+        match s.to_ascii_lowercase().as_str() {
+            "interactive" | "ui" | "i" => Ok(Self::Interactive),
+            "analytics" | "full" | "a" => Ok(Self::Analytics),
+            other => Err(format!(
+                "unknown --scale '{other}' (expected interactive|analytics)"
+            )),
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Interactive => "interactive",
+            Self::Analytics => "analytics",
+        }
+    }
+
+    fn params(self) -> SimParams {
+        match self {
+            Self::Interactive => SimParams::interactive(),
+            Self::Analytics => SimParams::analytics(),
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct BenchArgs {
+    /// Run length as calendar parts (additive).
+    pub duration: CalendarDuration,
+    /// Warmup excluded from rate stats.
+    pub warmup: CalendarDuration,
+    pub scale: Scale,
+    pub seed: u64,
+    pub map_path: Option<PathBuf>,
+    pub chunk_seconds: f32,
+    pub json: bool,
+    pub quiet: bool,
+    pub verbose: bool,
+}
+
+impl Default for BenchArgs {
+    fn default() -> Self {
+        Self {
+            duration: CalendarDuration {
+                hours: 1.0,
+                ..Default::default()
+            },
+            warmup: CalendarDuration {
+                minutes: 6.0, // 0.1 h
+                ..Default::default()
+            },
+            scale: Scale::Analytics,
+            seed: 1,
+            map_path: None,
+            chunk_seconds: 30.0,
+            json: false,
+            quiet: false,
+            verbose: false,
+        }
+    }
+}
+
+pub fn print_help() {
+    eprintln!(
+        "\
+ozonboxsort — sorting-center constructor + DES
+
+USAGE:
+  ozonboxsort                 Launch Bevy GUI editor/sim
+  ozonboxsort gui             Same as above
+  ozonboxsort bench [OPTS]    Headless throughput run on a map
+  ozonboxsort help            Show this help
+
+BENCH DURATION (calendar; flags add together):
+  --days <F>        Simulated days
+  --hours <F>       Simulated hours (default: 1 if no duration flags)
+  --minutes <F>     Simulated minutes
+  --seconds <F>     Simulated seconds
+  --warmup-days <F> / --warmup-hours <F> / --warmup-minutes <F> / --warmup-seconds <F>
+                    Warmup excluded from rate stats (default: 6 minutes)
+
+OTHER:
+  --scale <NAME>    interactive | analytics (default: analytics)
+  --seed <U64>      RNG seed (default: 1)
+  --map <PATH>      RON map path (default: built-in demo)
+  --chunk <F>       Sim seconds between progress prints (default: 30)
+  --json            Print final report as one JSON object
+  --quiet           No progress lines (final report only)
+  --verbose         Extra ops diagnostics each progress tick
+
+Calendar: Day 1 starts at 00:00:00. Time is counted in seconds → minutes → hours → days.
+"
+    );
+}
+
+pub fn parse_args(args: &[String]) -> Result<CliAction, String> {
+    if args.is_empty() {
+        return Ok(CliAction::Gui);
+    }
+    match args[0].as_str() {
+        "help" | "-h" | "--help" => Ok(CliAction::Help),
+        "gui" => Ok(CliAction::Gui),
+        "bench" => Ok(CliAction::Bench(parse_bench(&args[1..])?)),
+        other if other.starts_with('-') => Err(format!(
+            "unknown option '{other}'. Try `ozonboxsort help` or put flags after `bench`."
+        )),
+        other => Err(format!(
+            "unknown command '{other}'. Try `ozonboxsort help`."
+        )),
+    }
+}
+
+#[derive(Debug)]
+pub enum CliAction {
+    Gui,
+    Help,
+    Bench(BenchArgs),
+}
+
+fn parse_bench(args: &[String]) -> Result<BenchArgs, String> {
+    let mut out = BenchArgs {
+        duration: CalendarDuration::default(),
+        warmup: CalendarDuration::default(),
+        ..BenchArgs::default()
+    };
+    let mut dur_set = false;
+    let mut warm_set = false;
+    let mut i = 0;
+    while i < args.len() {
+        let a = args[i].as_str();
+        match a {
+            "--days" => {
+                out.duration.days = next_f64(args, &mut i, a)?;
+                dur_set = true;
+            }
+            "--hours" => {
+                out.duration.hours = next_f64(args, &mut i, a)?;
+                dur_set = true;
+            }
+            "--minutes" => {
+                out.duration.minutes = next_f64(args, &mut i, a)?;
+                dur_set = true;
+            }
+            "--seconds" => {
+                out.duration.seconds = next_f64(args, &mut i, a)?;
+                dur_set = true;
+            }
+            "--warmup-days" => {
+                out.warmup.days = next_f64(args, &mut i, a)?;
+                warm_set = true;
+            }
+            "--warmup-hours" | "--warmup" => {
+                // `--warmup` kept as hours alias for older scripts
+                out.warmup.hours = next_f64(args, &mut i, a)?;
+                warm_set = true;
+            }
+            "--warmup-minutes" => {
+                out.warmup.minutes = next_f64(args, &mut i, a)?;
+                warm_set = true;
+            }
+            "--warmup-seconds" => {
+                out.warmup.seconds = next_f64(args, &mut i, a)?;
+                warm_set = true;
+            }
+            "--scale" => {
+                out.scale = Scale::parse(&next_str(args, &mut i, a)?)?;
+            }
+            "--seed" => {
+                out.seed = next_str(args, &mut i, a)?
+                    .parse()
+                    .map_err(|e| format!("--seed: {e}"))?;
+            }
+            "--map" => {
+                out.map_path = Some(PathBuf::from(next_str(args, &mut i, a)?));
+            }
+            "--chunk" => {
+                out.chunk_seconds = next_f32(args, &mut i, a)?;
+            }
+            "--json" => {
+                out.json = true;
+            }
+            "--quiet" => {
+                out.quiet = true;
+            }
+            "--verbose" | "-v" => {
+                out.verbose = true;
+            }
+            "-h" | "--help" => {
+                return Err("__help__".into());
+            }
+            other => return Err(format!("unknown bench option '{other}'")),
+        }
+        i += 1;
+    }
+    if !dur_set {
+        out.duration.hours = 1.0;
+    }
+    if !warm_set {
+        out.warmup.minutes = 6.0;
+    }
+    let target_s = out.duration.to_seconds();
+    let warm_s = out.warmup.to_seconds();
+    if target_s <= 0.0 {
+        return Err("duration must be > 0 (use --days/--hours/--minutes/--seconds)".into());
+    }
+    if warm_s < 0.0 || warm_s >= target_s {
+        return Err("warmup must be >= 0 and shorter than total duration".into());
+    }
+    if out.chunk_seconds <= 0.0 {
+        return Err("--chunk must be > 0".into());
+    }
+    Ok(out)
+}
+
+fn next_str(args: &[String], i: &mut usize, flag: &str) -> Result<String, String> {
+    *i += 1;
+    args.get(*i)
+        .cloned()
+        .ok_or_else(|| format!("{flag} requires a value"))
+}
+
+fn next_f32(args: &[String], i: &mut usize, flag: &str) -> Result<f32, String> {
+    next_str(args, i, flag)?
+        .parse()
+        .map_err(|e| format!("{flag}: {e}"))
+}
+
+fn next_f64(args: &[String], i: &mut usize, flag: &str) -> Result<f64, String> {
+    next_str(args, i, flag)?
+        .parse()
+        .map_err(|e| format!("{flag}: {e}"))
+}
+
+fn load_map(path: Option<&PathBuf>) -> Result<Map, String> {
+    match path {
+        None => Ok(demo_map()),
+        Some(p) => {
+            let doc = MapDocument::load_ron(p)?;
+            Ok(Map::from_document(doc))
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct MetricSnap {
+    time: f32,
+    m: SimMetrics,
+    live: u32,
+    jammed: u32,
+    truck_q: u32,
+}
+
+fn snap_metrics(world: &SimWorld) -> MetricSnap {
+    let s = world.snapshot();
+    MetricSnap {
+        time: world.time,
+        m: world.metrics.clone(),
+        live: s.live_items,
+        jammed: s.jammed_nodes,
+        truck_q: s.truck_queue,
+    }
+}
+
+fn rate(delta: u64, hours: f32) -> f32 {
+    if hours <= 1e-6 {
+        0.0
+    } else {
+        delta as f32 / hours
+    }
+}
+
+pub fn run_bench(args: BenchArgs) -> Result<(), String> {
+    let map = load_map(args.map_path.as_ref())?;
+    let map_name = map.name.clone();
+    let report = validate_map(&map);
+    if !report.ok {
+        let errs = report
+            .errors
+            .iter()
+            .map(|e| e.message.as_str())
+            .collect::<Vec<_>>()
+            .join("; ");
+        return Err(format!("map validation failed: {errs}"));
+    }
+
+    let mut params = args.scale.params();
+    params.rng_seed = args.seed;
+    let target = params.target_items_per_hour;
+    let design = params.design_inflow_per_hour(4);
+    let line = params.sorter_effective_items_per_hour();
+
+    let mut world = SimWorld::default();
+    world.apply(SimCommand::Start {
+        map,
+        params: params.clone(),
+    });
+    world.apply(SimCommand::SetSpeed(Speed::Max));
+
+    let target_t = args.duration.to_seconds() as f32;
+    let warmup_t = args.warmup.to_seconds() as f32;
+    let wall0 = Instant::now();
+    let end_cal = SimCalendar::from_seconds(target_t);
+
+    if !args.quiet && !args.json {
+        println!(
+            "bench  map={map_name}  scale={}  seed={}",
+            args.scale.label(),
+            args.seed
+        );
+        println!(
+            "       duration {}  → ends at {}",
+            args.duration.format(true),
+            end_cal.format_long(true)
+        );
+        println!(
+            "       warmup {}  target={:.0}/h  design_in={:.0}/h  sorter={:.0}/h",
+            args.warmup.format(true),
+            target,
+            design,
+            line
+        );
+        if !report.warnings.is_empty() {
+            println!("       warnings={}", report.warnings.len());
+        }
+    }
+
+    let mut warmup: Option<MetricSnap> = None;
+    let mut next_print = args.chunk_seconds.min(target_t);
+    let mut t = 0.0_f32;
+    while t < target_t {
+        let step_to = (t + args.chunk_seconds).min(target_t);
+        if warmup.is_none() && step_to >= warmup_t && t < warmup_t {
+            world.step_until(warmup_t);
+            warmup = Some(snap_metrics(&world));
+            if warmup_t < step_to {
+                world.step_until(step_to);
+            }
+        } else {
+            world.step_until(step_to);
+        }
+        t = step_to;
+
+        if warmup.is_none() && world.time + 1e-3 >= warmup_t {
+            warmup = Some(snap_metrics(&world));
+        }
+
+        if !args.quiet && !args.json && t + 1e-3 >= next_print {
+            let s = snap_metrics(&world);
+            let cal = SimCalendar::from_seconds(s.time);
+            let d = world.ops_diag();
+            println!(
+                "  {}  spawned={:<8} sorted={:<8} delivered={:<8} live={:<5} jam={} q={}",
+                cal.format_compact(),
+                s.m.spawned,
+                s.m.sorted,
+                s.m.delivered,
+                s.live,
+                s.jammed,
+                s.truck_q
+            );
+            if args.verbose {
+                println!(
+                    "           tare={} kty_stage={}/{} in_trucks={} cargo_left={} ship={}/{} chute={} ktya={} pal={} jam_path conv_down={} ev={}",
+                    d.tare_pool,
+                    d.kty_stage,
+                    d.kty_stage_cap,
+                    d.inbound_trucks,
+                    d.inbound_cargo,
+                    d.ship_cargo,
+                    d.ship_pending,
+                    d.chute_cargo,
+                    d.live_ktya,
+                    d.live_pallets,
+                    d.conv_down,
+                    d.events_queued
+                );
+            }
+            if (s.time - t).abs() > 1.0 {
+                eprintln!(
+                    "warning: sim clock lag world.time={:.1} vs chunk t={:.1}",
+                    s.time, t
+                );
+            }
+            next_print = (next_print + args.chunk_seconds).min(target_t);
+            if (target_t - next_print).abs() < 1e-3 {
+                next_print = target_t;
+            }
+        }
+    }
+
+    let end = snap_metrics(&world);
+    let warm = warmup.unwrap_or_else(|| MetricSnap {
+        time: 0.0,
+        m: SimMetrics::default(),
+        live: 0,
+        jammed: 0,
+        truck_q: 0,
+    });
+    let wall = wall0.elapsed().as_secs_f32();
+    let measure_h = ((end.time - warm.time) / 3600.0).max(0.0);
+    let end_clock = SimCalendar::from_seconds(end.time);
+    let elapsed = CalendarDuration::from_seconds(end.time as f64);
+    debug_assert!((end_clock.to_seconds_f64() - end.time.floor() as f64).abs() < 1.0);
+
+    let d_spawned = end.m.spawned.saturating_sub(warm.m.spawned);
+    let d_sorted = end.m.sorted.saturating_sub(warm.m.sorted);
+    let d_delivered = end.m.delivered.saturating_sub(warm.m.delivered);
+    let d_dropped = end.m.dropped.saturating_sub(warm.m.dropped);
+
+    let r_spawn = rate(d_spawned, measure_h);
+    let r_sorted = rate(d_sorted, measure_h);
+    let r_delivered = rate(d_delivered, measure_h);
+
+    let util_sorted = if target > 0.0 {
+        r_sorted / target * 100.0
+    } else {
+        0.0
+    };
+    let util_delivered = if target > 0.0 {
+        r_delivered / target * 100.0
+    } else {
+        0.0
+    };
+
+    if args.json {
+        println!(
+            "{{\
+\"map\":{map_name:?},\
+\"scale\":{:?},\
+\"seed\":{},\
+\"calendar\":\"{}\",\
+\"elapsed\":\"{}\",\
+\"sim_seconds\":{:.3},\
+\"sim_hours\":{:.6},\
+\"warmup_seconds\":{:.3},\
+\"measure_hours\":{:.6},\
+\"wall_seconds\":{:.3},\
+\"day\":{},\
+\"hour\":{},\
+\"minute\":{},\
+\"second\":{},\
+\"target_per_hour\":{:.1},\
+\"design_inflow_per_hour\":{:.1},\
+\"sorter_effective_per_hour\":{:.1},\
+\"spawned\":{},\
+\"sorted\":{},\
+\"delivered\":{},\
+\"dropped\":{},\
+\"scrap\":{},\
+\"noread\":{},\
+\"misload\":{},\
+\"fall\":{},\
+\"nonsort\":{},\
+\"trucks_in\":{},\
+\"trucks_out\":{},\
+\"live_end\":{},\
+\"jammed_end\":{},\
+\"truck_queue_end\":{},\
+\"rate_spawned_per_hour\":{:.1},\
+\"rate_sorted_per_hour\":{:.1},\
+\"rate_delivered_per_hour\":{:.1},\
+\"util_sorted_pct\":{:.2},\
+\"util_delivered_pct\":{:.2}\
+}}",
+            args.scale.label(),
+            args.seed,
+            end_clock.format_compact(),
+            elapsed.format(false),
+            end.time,
+            end.time / 3600.0,
+            warm.time,
+            measure_h,
+            wall,
+            end_clock.day,
+            end_clock.hour,
+            end_clock.minute,
+            end_clock.second,
+            target,
+            design,
+            line,
+            end.m.spawned,
+            end.m.sorted,
+            end.m.delivered,
+            end.m.dropped,
+            end.m.scrap,
+            end.m.noread,
+            end.m.misload,
+            end.m.fall,
+            end.m.nonsort,
+            end.m.trucks_in_done,
+            end.m.trucks_out_done,
+            end.live,
+            end.jammed,
+            end.truck_q,
+            r_spawn,
+            r_sorted,
+            r_delivered,
+            util_sorted,
+            util_delivered,
+        );
+    } else {
+        println!();
+        println!("=== throughput report ===");
+        println!("map            {map_name}");
+        println!("scale          {}", args.scale.label());
+        println!("seed           {}", args.seed);
+        println!("calendar       {}", end_clock.format_long(true));
+        println!(
+            "elapsed        {}  ({:.1} с)",
+            elapsed.format(true),
+            end.time
+        );
+        println!(
+            "warmup         {}  measure {:.2} h",
+            args.warmup.format(true),
+            measure_h
+        );
+        println!("wall clock     {wall:.2} s");
+        println!();
+        println!("targets        {target:.0}/h  (design in {design:.0}/h, sorter {line:.0}/h)");
+        println!();
+        println!(
+            "totals         spawned={:<8} sorted={:<8} delivered={:<8} dropped={}",
+            end.m.spawned, end.m.sorted, end.m.delivered, end.m.dropped
+        );
+        println!(
+            "quality        noread={} misload={} fall={} nonsort={} scrap={}",
+            end.m.noread, end.m.misload, end.m.fall, end.m.nonsort, end.m.scrap
+        );
+        println!(
+            "trucks         in={} out={}  queue_end={}  live_end={}  jammed={}",
+            end.m.trucks_in_done, end.m.trucks_out_done, end.truck_q, end.live, end.jammed
+        );
+        let d = world.ops_diag();
+        println!(
+            "ops            tare={} kty_stage={}/{} in_trucks={} cargo_left={} conv_down={}",
+            d.tare_pool,
+            d.kty_stage,
+            d.kty_stage_cap,
+            d.inbound_trucks,
+            d.inbound_cargo,
+            d.conv_down
+        );
+        println!();
+        println!("steady rates   (after warmup)");
+        println!("  spawned      {r_spawn:>10.0} /h");
+        println!("  sorted       {r_sorted:>10.0} /h   ({util_sorted:.1}% of target)");
+        println!("  delivered    {r_delivered:>10.0} /h   ({util_delivered:.1}% of target)");
+        println!(
+            "  dropped      {:>10.0} /h",
+            rate(d_dropped, measure_h)
+        );
+    }
+
+    Ok(())
+}

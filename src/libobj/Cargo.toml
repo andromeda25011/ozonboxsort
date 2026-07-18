@@ -9,10 +9,3 @@ path = "src/lib.rs"
 
 [dependencies]
 bevy = "0.17"
-
-# Быстрая итеративная сборка: зависимости оптимизируем, свой код — нет
-[profile.dev]
-opt-level = 1
-
-[profile.dev.package."*"]
-opt-level = 3

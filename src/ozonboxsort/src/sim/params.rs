@@ -1,0 +1,456 @@
+//! Simulation parameters from `doc/specification.md` (base scenario [У]/[Д]).
+//!
+//! [`SimParams::default`] is an **interactive** scale of the analytics facility
+//! (same topology and ratios, fewer parcels) so the Bevy UI stays responsive.
+//! Use [`SimParams::analytics`] for full 100k/h headless runs.
+
+use rand::Rng;
+use serde::{Deserialize, Serialize};
+
+/// Facility target [У].
+pub const ANALYTICS_TARGET_ITEMS_PER_HOUR: f32 = 100_000.0;
+pub const ANALYTICS_NUM_DIRECTIONS: u16 = 400;
+pub const ANALYTICS_GATES: u32 = 24;
+pub const ANALYTICS_SORTERS: u32 = 10;
+pub const ANALYTICS_PALLETS_PER_HOUR: f32 = 185.0;
+pub const ANALYTICS_PALLETS_PER_TRUCK: u32 = 32;
+pub const ANALYTICS_KTYA_PER_PALLET: u32 = 20;
+pub const ANALYTICS_ITEMS_PER_KTYA: u32 = 27;
+pub const ANALYTICS_ITEMS_PER_TRUCK_IN: u32 =
+    ANALYTICS_PALLETS_PER_TRUCK * ANALYTICS_KTYA_PER_PALLET * ANALYTICS_ITEMS_PER_KTYA;
+/// Outbound sortable share ≈ 16 pallet slots × 20 KTYa × fill [У].
+pub const ANALYTICS_PALLETS_PER_TRUCK_OUT: u32 = 16;
+pub const ANALYTICS_ROLLCAGS_PER_TRUCK_OUT: u32 = 16;
+pub const ANALYTICS_KTYA_OPEN_PER_HOUR: f32 = 3_700.0;
+
+pub const INTERACTIVE_VOLUME_SCALE: f32 = 64.0;
+pub const LIVE_ITEMS_SOFT_CAP: usize = 2_400;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SimParams {
+    pub spawn_rate: f32,
+    pub num_directions: u16,
+    pub dir_pareto: f32,
+    pub shape_mix: ShapeMix,
+    pub bc_quality: f32,
+    pub p_noread: f32,
+    pub p_misload: f32,
+    pub p_fall: f32,
+    pub p_nonsort: f32,
+    pub p_singul_retry: f32,
+    pub p_retry_success: f32,
+    pub n_retry: u8,
+    pub p_dmg_unwrap: f32,
+    pub p_dmg_open: f32,
+    pub p_seal_fail: f32,
+    pub p_scrap: f32,
+    pub p_addr_err: f32,
+    pub p_kty_dmg_sort: f32,
+    pub p_vision_err: f32,
+    /// Sensitivity only (§5); base scenario assumes inbound pallets are reusable.
+    pub p_pallet_scrap: f32,
+    pub belt_speed_m_s: f32,
+    /// Transport-circuit jam MTBF (§1.4 / §3а.5) — one circuit, not per tile.
+    pub mtbf_seconds: f32,
+    pub repair_seconds: f32,
+    pub mtbf_sort: f32,
+    pub mttr_sort: f32,
+    pub mtbf_sealer: f32,
+    pub mttr_sealer: f32,
+    pub mtbf_erector: f32,
+    pub mttr_erector: f32,
+    /// New empty KTYa formed by case erectors (§4.4), items/h equivalent → we use KTY/h.
+    pub erector_ktya_per_h: f32,
+    /// Parallel manual nonsort workers (§3б.1); single tile runs at 14.4s / n.
+    pub n_manual_workers: u32,
+    pub rng_seed: u64,
+    pub max_visible_items: usize,
+    pub arr_truck_in: f32,
+    pub t_unload: f32,
+    pub t_unwrap: f32,
+    pub t_open: f32,
+    /// Mechanical singulator cycle (§2.3).
+    pub t_singul: f32,
+    /// Depalletizer cycle per inbound KTYa (§1.4), ~600–900 KTY/h → ~4–6 s.
+    pub t_depal: f32,
+    /// Tipper / infeed cycle per parcel (§2.2). Base auto tipper ~2000–4000/h → ~0.9–1.8 s;
+    /// manual hand-place mean is 3.6 s (sensitivity).
+    pub t_infeed: f32,
+    /// Reaction time after “KTYa full” before removal (§3а.4).
+    pub t_pickup: f32,
+    /// Case sealer cycle (§3а.6), ~800–1500 KTYa/h → ~2.4–4.5 s.
+    pub t_seal: f32,
+    /// Robot palletizer cycle per KTYa (§3а.8).
+    pub t_palletize: f32,
+    /// Mean load time; actual draws from triangle [t_load_min, t_load, t_load_max].
+    pub t_load: f32,
+    pub t_load_min: f32,
+    pub t_load_max: f32,
+    pub items_per_truck_in: u32,
+    pub pallets_per_truck_in: u32,
+    pub items_per_ktya_in: u32,
+    pub ktya_per_pallet: u32,
+    pub arr_truck_out: f32,
+    pub pallets_per_truck_out: u32,
+    pub rollcages_per_truck_out: u32,
+    pub target_items_per_hour: f32,
+    pub cap_chute: u32,
+    pub cap_pallet_buffer: u32,
+    pub cap_kty_stage: u32,
+    pub cap_ship_buffer: u32,
+    pub rollcage_capacity: u32,
+    pub init_tare_pool: u32,
+    pub init_pallet_pool: u32,
+    /// Purchased empty pallets per hour to close §5 balance (~25/h).
+    pub pallet_buy_per_h: f32,
+    /// Max distinct directions allowed on one outbound pallet (§3а.8).
+    pub consolidation_rule: u8,
+    /// AMR fleet size for sealed KTYa → palletizer (§3а.7).
+    pub n_amr: u32,
+    /// Mean AMR mission time, lognormal (§3а.7).
+    pub t_amr_mission: f32,
+    /// KTYa per AMR trip (§3а.7).
+    pub amr_batch: u32,
+    /// Nonsort rollcage pack time per item (§3б.2), ~200–300/h → ~12–18 s.
+    pub t_pack: f32,
+    /// Truncated-normal KTYa fill (§3а.3).
+    pub fill_mean: f32,
+    pub fill_sigma: f32,
+    pub fill_min: f32,
+    pub fill_max: f32,
+    pub volume_scale: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShapeMix {
+    pub korobka: f32,
+    pub soft_pack: f32,
+    pub konvert: f32,
+    pub cylinder: f32,
+    pub irregular_film: f32,
+    pub rod: f32,
+    pub round: f32,
+}
+
+impl Default for SimParams {
+    fn default() -> Self {
+        Self::interactive()
+    }
+}
+
+impl SimParams {
+    pub fn interactive() -> Self {
+        Self::analytics().scaled(INTERACTIVE_VOLUME_SCALE)
+    }
+
+    pub fn analytics() -> Self {
+        let trucks_per_h = ANALYTICS_PALLETS_PER_HOUR / ANALYTICS_PALLETS_PER_TRUCK as f32;
+        let docks = 4.0_f32;
+        let arr_truck_in = 3600.0 / (trucks_per_h / docks);
+        Self {
+            spawn_rate: 1.0,
+            num_directions: ANALYTICS_NUM_DIRECTIONS,
+            dir_pareto: 1.16,
+            shape_mix: ShapeMix {
+                korobka: 0.50,
+                soft_pack: 0.20,
+                konvert: 0.08,
+                cylinder: 0.07,
+                irregular_film: 0.06,
+                rod: 0.05,
+                round: 0.04,
+            },
+            bc_quality: 0.03,
+            p_noread: 0.005,
+            p_misload: 0.003,
+            p_fall: 0.001,
+            p_nonsort: 0.04,
+            p_singul_retry: 0.02,
+            p_retry_success: 0.50,
+            n_retry: 2,
+            p_dmg_unwrap: 0.005,
+            p_dmg_open: 0.001,
+            p_seal_fail: 0.005,
+            p_scrap: 0.20,
+            p_addr_err: 0.005,
+            p_kty_dmg_sort: 0.003,
+            p_vision_err: 0.01,
+            p_pallet_scrap: 0.0,
+            belt_speed_m_s: 1.2,
+            mtbf_seconds: 3.0 * 3600.0,
+            repair_seconds: 3.0 * 60.0,
+            mtbf_sort: 6.0 * 3600.0,
+            mttr_sort: 8.0 * 60.0,
+            mtbf_sealer: 4.0 * 3600.0,
+            mttr_sealer: 5.0 * 60.0,
+            mtbf_erector: 4.0 * 3600.0,
+            mttr_erector: 10.0 * 60.0,
+            erector_ktya_per_h: 1_200.0,
+            n_manual_workers: 22,
+            rng_seed: 42,
+            max_visible_items: 120,
+            arr_truck_in,
+            t_unload: 40.0 * 60.0,
+            t_unwrap: 75.0, // §1.3 auto unwrap ~40–60 pal/h → 60–90 s
+            t_open: 5.5, // §1.5 auto mid of ~500–1000 KTYa/h
+            t_singul: 0.36, // ~10k/h mechanical
+            t_depal: 5.0,   // ~720 KTY/h mid of 600–900
+            t_infeed: 1.2,  // tipper mid ~3000 items/h (§2.2)
+            t_pickup: 6.0,
+            t_seal: 3.6, // §3а.6 mid of 800–1500 KTYa/h
+            // Robot palletizer cycle (§3а.8), ~300–600 KTY/h → ~6–12 s.
+            t_palletize: 8.0,
+            t_load: 2.0 * 3600.0,
+            t_load_min: 1.5 * 3600.0,
+            t_load_max: 3.0 * 3600.0,
+            items_per_truck_in: ANALYTICS_ITEMS_PER_TRUCK_IN,
+            pallets_per_truck_in: ANALYTICS_PALLETS_PER_TRUCK,
+            items_per_ktya_in: ANALYTICS_ITEMS_PER_KTYA,
+            ktya_per_pallet: ANALYTICS_KTYA_PER_PALLET,
+            arr_truck_out: 3600.0 / (12.0 / ANALYTICS_GATES as f32),
+            pallets_per_truck_out: ANALYTICS_PALLETS_PER_TRUCK_OUT,
+            rollcages_per_truck_out: ANALYTICS_ROLLCAGS_PER_TRUCK_OUT,
+            target_items_per_hour: ANALYTICS_TARGET_ITEMS_PER_HOUR,
+            cap_chute: 40,
+            cap_pallet_buffer: 100,
+            cap_kty_stage: 250,
+            cap_ship_buffer: 300,
+            rollcage_capacity: 24,
+            init_tare_pool: 1_000,
+            init_pallet_pool: 500,
+            pallet_buy_per_h: 25.0,
+            consolidation_rule: 4,
+            n_amr: 30,
+            t_amr_mission: 3.0 * 60.0,
+            amr_batch: 8,
+            t_pack: 14.4, // mid of 200–300 items/h
+            fill_mean: 24.0,
+            fill_sigma: 3.0,
+            fill_min: 12.0,
+            fill_max: 30.0,
+            volume_scale: 1.0,
+        }
+    }
+
+    pub fn scaled(mut self, scale: f32) -> Self {
+        let s = scale.max(1.0);
+        self.volume_scale = s;
+        let shrink = |v: u32| ((v as f32) / s).round().max(1.0) as u32;
+        self.items_per_truck_in = shrink(self.items_per_truck_in);
+        self.pallets_per_truck_in = shrink(self.pallets_per_truck_in).max(1);
+        self.items_per_ktya_in = ((self.items_per_ktya_in as f32) / s.sqrt())
+            .round()
+            .max(1.0) as u32;
+        self.pallets_per_truck_out = shrink(self.pallets_per_truck_out).max(1);
+        self.rollcages_per_truck_out = shrink(self.rollcages_per_truck_out).max(1);
+        self.rollcage_capacity = ((self.rollcage_capacity as f32) / s.sqrt())
+            .round()
+            .max(2.0) as u32;
+        self.cap_ship_buffer = shrink(self.cap_ship_buffer).max(4);
+        self.cap_pallet_buffer = shrink(self.cap_pallet_buffer).max(4);
+        // Intake buffer (§2.1): keep enough headroom — linear /64 made stage=4 KTYa
+        // and permanently blocked truck unload (kty_stage stuck at cap).
+        self.cap_kty_stage = ((self.cap_kty_stage as f32) / s.sqrt())
+            .round()
+            .max(40.0) as u32;
+        // Tare/erector follow √scale: direction count stays 400, so open-KTYa
+        // demand does not shrink linearly with parcel volume (interactive used to starve).
+        self.init_tare_pool = ((self.init_tare_pool as f32) / s.sqrt())
+            .round()
+            .max(200.0) as u32;
+        self.init_pallet_pool = shrink(self.init_pallet_pool).max(20);
+        self.pallet_buy_per_h = (self.pallet_buy_per_h / s.sqrt()).max(1.0);
+        self.fill_mean = (self.fill_mean / s.sqrt()).clamp(2.0, 30.0);
+        self.fill_min = (self.fill_min / s.sqrt()).clamp(1.0, self.fill_mean);
+        self.fill_max = (self.fill_max / s.sqrt()).clamp(self.fill_mean, 40.0);
+        self.target_items_per_hour /= s;
+        // Outbound gaps are ~2 h/gate at full scale; shrink for interactive so
+        // short CLI benches actually observe dock loading. Inbound stays unscaled
+        // so design_inflow keeps matching target_items_per_hour.
+        self.arr_truck_out = (self.arr_truck_out / s.sqrt()).max(60.0);
+        // §3а.8: full facility uses 20 KTYa/pallet [У]; interactive keeps a
+        // smaller stack so outbound can close without waiting for rare dirs.
+        self.ktya_per_pallet = ((self.ktya_per_pallet as f32) / s.sqrt())
+            .round()
+            .max(4.0) as u32;
+        self.t_unload = (self.t_unload / s.sqrt()).clamp(45.0, 40.0 * 60.0);
+        self.t_load = (self.t_load / s.sqrt()).clamp(60.0, 2.0 * 3600.0);
+        self.t_load_min = (self.t_load_min / s.sqrt()).clamp(30.0, self.t_load);
+        self.t_load_max = (self.t_load_max / s.sqrt()).clamp(self.t_load, 3.0 * 3600.0);
+        self.t_open = (self.t_open / s.sqrt()).clamp(0.2, 8.0);
+        self.t_unwrap = (self.t_unwrap / s.sqrt()).clamp(1.0, 90.0);
+        self.t_pickup = (self.t_pickup / s.sqrt()).clamp(0.2, 6.0);
+        self.t_seal = (self.t_seal / s.sqrt()).clamp(0.5, 4.5);
+        self.t_infeed = (self.t_infeed / s.sqrt()).clamp(0.05, 3.6);
+        self.t_singul = (self.t_singul / s.sqrt()).clamp(0.05, 0.36);
+        self.t_depal = (self.t_depal / s.sqrt()).clamp(0.4, 5.0);
+        self.t_palletize = (self.t_palletize / s.sqrt()).clamp(0.5, 8.0);
+        self.t_amr_mission = (self.t_amr_mission / s.sqrt()).clamp(5.0, 90.0);
+        self.t_pack = (self.t_pack / s.sqrt()).clamp(0.5, 18.0);
+        self.n_amr = shrink(self.n_amr).max(8);
+        self.amr_batch = shrink(self.amr_batch).max(4);
+        self.n_manual_workers = shrink(self.n_manual_workers).max(1);
+        // Soft-flush opens more KTYa than analytics fill_mean implies; size erector
+        // for ~fill_min outbound boxes so §4.2 does not drain overnight.
+        let soft_fill = self.fill_min.max(2.0);
+        let outbound_ktya_h = (self.target_items_per_hour / soft_fill).max(1.0);
+        let inbound_ktya_h =
+            self.target_items_per_hour / self.items_per_ktya_in.max(1) as f32;
+        let return_ktya_h = inbound_ktya_h * (1.0 - self.p_scrap);
+        let erector_need = (outbound_ktya_h - return_ktya_h).max(80.0) * 1.25;
+        self.erector_ktya_per_h = (self.erector_ktya_per_h / s.sqrt())
+            .max(erector_need)
+            .max(200.0);
+        self.max_visible_items = 120;
+        self
+    }
+
+    pub fn sample_dist_fill(&self, rng: &mut impl Rng) -> u32 {
+        // Box-Muller truncated normal.
+        let u1: f32 = rng.gen::<f32>().max(1e-6);
+        let u2: f32 = rng.gen();
+        let z = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f32::consts::PI * u2).cos();
+        let v = self.fill_mean + self.fill_sigma * z;
+        v.clamp(self.fill_min, self.fill_max).round().max(1.0) as u32
+    }
+
+    pub fn sample_t_load(&self, rng: &mut impl Rng) -> f32 {
+        // Triangular [min, mode, max].
+        let a = self.t_load_min.min(self.t_load_max);
+        let c = self.t_load.clamp(a, self.t_load_max.max(a));
+        let b = self.t_load_max.max(a);
+        let u: f32 = rng.gen();
+        let fc = (c - a) / (b - a).max(1e-6);
+        if u < fc {
+            a + ((u * (b - a) * (c - a)).max(0.0)).sqrt()
+        } else {
+            b - (((1.0 - u) * (b - a) * (b - c)).max(0.0)).sqrt()
+        }
+        .max(0.1)
+    }
+
+    /// Exponential inter-event time (mean = `mean_s`) — MTBF / arrivals.
+    pub fn sample_exp(mean_s: f32, rng: &mut impl Rng) -> f32 {
+        let m = mean_s.max(1e-3);
+        let u: f32 = rng.gen::<f32>().max(1e-6);
+        (-u.ln() * m).max(0.01)
+    }
+
+    /// Lognormal with given mean and CV (σ/μ) — manual ops / MTTR / unload.
+    pub fn sample_lognormal(mean_s: f32, cv: f32, rng: &mut impl Rng) -> f32 {
+        let mean = mean_s.max(1e-3);
+        let cv = cv.max(0.0);
+        let sigma = (1.0 + cv * cv).ln().sqrt();
+        let mu = mean.ln() - 0.5 * sigma * sigma;
+        let u1: f32 = rng.gen::<f32>().max(1e-6);
+        let u2: f32 = rng.gen();
+        let z = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f32::consts::PI * u2).cos();
+        (mu + sigma * z).exp().max(0.05)
+    }
+
+    pub fn sample_t_unload(&self, rng: &mut impl Rng) -> f32 {
+        Self::sample_lognormal(self.t_unload, 0.25, rng)
+    }
+
+    pub fn sample_t_manual(&self, rng: &mut impl Rng) -> f32 {
+        let n = self.n_manual_workers.max(1) as f32;
+        let mean = (14.4 / n).max(0.05);
+        Self::sample_lognormal(mean, 0.35, rng)
+    }
+
+    /// Inbound KTYa fill (§0 / §1.5), truncated normal around items_per_ktya_in.
+    pub fn sample_items_per_ktya_in(&self, rng: &mut impl Rng) -> u32 {
+        let mean = self.items_per_ktya_in.max(1) as f32;
+        let sigma = (mean * 0.12).max(1.0);
+        let lo = (mean * 0.55).max(1.0);
+        let hi = mean * 1.5;
+        let u1: f32 = rng.gen::<f32>().max(1e-6);
+        let u2: f32 = rng.gen();
+        let z = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f32::consts::PI * u2).cos();
+        (mean + sigma * z).clamp(lo, hi).round().max(1.0) as u32
+    }
+
+    pub fn sample_t_pack(&self, rng: &mut impl Rng) -> f32 {
+        Self::sample_lognormal(self.t_pack, 0.35, rng)
+    }
+
+    pub fn sample_t_amr_mission(&self, rng: &mut impl Rng) -> f32 {
+        Self::sample_lognormal(self.t_amr_mission, 0.3, rng)
+    }
+
+    /// Outbound / nonsort zone id for a logical direction (§3б.1 / §6.2).
+    pub fn dir_cluster(&self, dir: u16) -> u16 {
+        let zones = 20u16;
+        let n = self.num_directions.max(1);
+        let size = (n / zones).max(1);
+        dir / size
+    }
+
+    /// First logical direction belonging to a cluster (inverse of [`dir_cluster`]).
+    pub fn cluster_base_dir(&self, cluster: u16) -> u16 {
+        let zones = 20u16;
+        let n = self.num_directions.max(1);
+        let size = (n / zones).max(1);
+        cluster.saturating_mul(size).min(n.saturating_sub(1))
+    }
+
+    pub fn design_inflow_per_hour(&self, dock_in_count: usize) -> f32 {
+        let docks = dock_in_count.max(1) as f32;
+        let trucks_per_h = docks * (3600.0 / self.arr_truck_in.max(0.1));
+        trucks_per_h * self.items_per_truck_in as f32
+    }
+
+    pub fn design_sorter_items_per_hour(&self) -> f32 {
+        self.target_items_per_hour / ANALYTICS_SORTERS.max(1) as f32
+    }
+
+    pub fn sorter_effective_items_per_hour(&self) -> f32 {
+        let avail = self.mtbf_sort / (self.mtbf_sort + self.mttr_sort).max(1.0);
+        self.design_sorter_items_per_hour() * avail
+    }
+
+    /// Soft close for under-filled chute KTYa.
+    ///
+    /// Spec §3а.4 ships only on «КТЯ полон». At full analytics scale we honor that.
+    /// Interactive volume (`volume_scale` > 1) keeps 400 directions with few parcels,
+    /// so sparse dirs would otherwise freeze the yard — allow a timed partial ship [Д].
+    pub fn soft_chute_flush_seconds(&self) -> Option<f32> {
+        if self.volume_scale <= 1.0 + f32::EPSILON {
+            return None;
+        }
+        let base = 45.0_f32 * self.volume_scale.sqrt().min(3.0);
+        Some(base.clamp(30.0, 120.0))
+    }
+
+    /// Minimum cargo before a soft-flush may ship (interactive only).
+    ///
+    /// Prefer at least 2 items (or half of `fill_target`). One-item ships drain
+    /// §4.2 tare; a later soft generation may still ship any remainder.
+    pub fn soft_chute_min_fill(&self, fill_target: u32) -> u32 {
+        let half = (fill_target.max(1) + 1) / 2;
+        half.max(2).min(fill_target.max(1))
+    }
+
+    /// Max simultaneous open chute KTYa at interactive scale (§4.2 / soft flush).
+    pub fn soft_chute_open_cap(&self, tare_pool: u32) -> u32 {
+        if self.volume_scale <= 1.0 + f32::EPSILON {
+            return u32::MAX;
+        }
+        let window = self.soft_chute_flush_seconds().unwrap_or(120.0);
+        let from_erector =
+            (self.erector_ktya_per_h / 3600.0 * window * 2.5).round().max(24.0) as u32;
+        from_erector.min(tare_pool.saturating_add(8)).max(16)
+    }
+
+    /// Soft close for under-filled outbound pallets (interactive only).
+    ///
+    /// Spec §3а.8 ships a pallet of 20 KTYa [У] at analytics scale. Interactive
+    /// volume keeps 400 dirs with few boxes — timed partial pallets [Д].
+    pub fn soft_pallet_flush_seconds(&self) -> Option<f32> {
+        if self.volume_scale <= 1.0 + f32::EPSILON {
+            return None;
+        }
+        let base = 90.0_f32 * self.volume_scale.sqrt().min(4.0);
+        Some(base.clamp(45.0, 360.0))
+    }
+}

@@ -1,0 +1,523 @@
+use crate::map::ports::{build_adjacency, connects};
+use crate::map::{
+    demo_map, validate_map, CellPos, Map, MapDocument, Rot, Tile, TileKind, TileSize,
+};
+use crate::map::demo::{DEMO_CHUTES, DEMO_DIRS, DEMO_GATES, DEMO_SORTERS, sorter_for_dir};
+use crate::sim::params::{ANALYTICS_GATES, ANALYTICS_NUM_DIRECTIONS, ANALYTICS_SORTERS};
+use crate::sim::{SimCommand, SimParams, SimWorld, Speed};
+
+#[test]
+fn demo_matches_analytics_counts() {
+    assert_eq!(DEMO_GATES as u32, ANALYTICS_GATES);
+    assert_eq!(DEMO_DIRS as u16, ANALYTICS_NUM_DIRECTIONS);
+    assert_eq!(DEMO_CHUTES, DEMO_DIRS);
+    assert_eq!(DEMO_SORTERS as u32, ANALYTICS_SORTERS);
+    let map = demo_map();
+    let sorters = map.tiles().filter(|t| t.kind == TileKind::Sorter).count();
+    let chutes = map.tiles().filter(|t| t.kind == TileKind::Sink).count();
+    let gates = map.tiles().filter(|t| t.kind == TileKind::DockOut).count();
+    let ships = map.tiles().filter(|t| t.kind == TileKind::ShipBuffer).count();
+    let manuals = map.tiles().filter(|t| t.kind == TileKind::ManualSort).count();
+    assert_eq!(sorters, DEMO_SORTERS as usize);
+    assert_eq!(chutes, DEMO_CHUTES as usize);
+    assert_eq!(gates, DEMO_GATES as usize);
+    assert_eq!(ships, 1);
+    assert_eq!(manuals, 1);
+}
+
+#[test]
+fn demo_map_validates() {
+    let map = demo_map();
+    let report = validate_map(&map);
+    assert!(
+        report.ok,
+        "demo map invalid: {:?}",
+        report.errors.iter().map(|e| &e.message).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn induction_and_recirc_use_conveyors_not_buffers() {
+    let map = demo_map();
+    // Trunk column: package induction must be belt/tee, never storage Buffer.
+    const TRUNK_X: i32 = 9;
+    for t in map.tiles().filter(|t| t.pos.x == TRUNK_X) {
+        assert_ne!(
+            t.kind,
+            TileKind::Buffer,
+            "trunk cell {:?} is a Buffer — use conveyor/tee",
+            t.pos
+        );
+        assert!(
+            t.kind.is_conveyor()
+                || matches!(
+                    t.kind,
+                    TileKind::Wall | TileKind::Scanner | TileKind::ManualSort | TileKind::Source
+                ),
+            "unexpected trunk kind {:?} at {:?}",
+            t.kind,
+            t.pos
+        );
+    }
+    // Each island has a §2.6 U-loop row immediately south of the scanner.
+    for i in 0..DEMO_SORTERS {
+        let y = 3 + i * 42;
+        let scan = map
+            .tiles()
+            .find(|t| t.kind == TileKind::Scanner && t.pos.y == y)
+            .expect("scanner");
+        let loop_cell = map
+            .get_at(CellPos::new(scan.pos.x, y - 1))
+            .expect("recirc loop cell south of scanner");
+        assert!(
+            loop_cell.kind.is_conveyor(),
+            "recirc south of scanner should be conveyor/tee, got {:?}",
+            loop_cell.kind
+        );
+    }
+}
+
+#[test]
+fn write_demo_ron_file() {
+    let map = demo_map();
+    let mut path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    path.push("maps");
+    path.push("demo.ron");
+    map.to_document().save_ron(&path).expect("save demo.ron");
+    assert!(path.exists());
+}
+
+#[test]
+fn sim_delivers_items() {
+    let map = demo_map();
+    let mut world = SimWorld::default();
+    let mut params = SimParams::default();
+    params.arr_truck_in = 5.0;
+    params.t_unload = 8.0;
+    params.items_per_truck_in = 40;
+    params.pallets_per_truck_in = 2;
+    params.items_per_ktya_in = 5;
+    params.ktya_per_pallet = 4;
+    params.arr_truck_out = 8.0;
+    params.t_load = 4.0;
+    params.t_load_min = 2.0;
+    params.t_load_max = 6.0;
+    params.pallets_per_truck_out = 4;
+    params.rollcages_per_truck_out = 4;
+    params.fill_mean = 2.0;
+    params.fill_min = 1.0;
+    params.fill_max = 3.0;
+    params.cap_kty_stage = 80;
+    params.cap_pallet_buffer = 20;
+    params.init_tare_pool = 500;
+    params.t_amr_mission = 8.0;
+    params.amr_batch = 2;
+    params.n_amr = 4;
+    params.rng_seed = 1;
+    world.apply(SimCommand::Start { map, params });
+    world.apply(SimCommand::SetSpeed(Speed::Max));
+    world.step_until(300.0);
+    let snap = world.snapshot();
+    assert!(snap.spawned > 0, "expected spawns");
+    assert!(
+        world.metrics.sorted > 0 || snap.delivered > 0,
+        "expected chute sort or dock deliveries, metrics={:?} snap_del={}",
+        world.metrics,
+        snap.delivered
+    );
+}
+
+#[test]
+fn trucks_complete_cycle() {
+    let map = demo_map();
+    let mut world = SimWorld::default();
+    let mut params = SimParams::default();
+    params.arr_truck_in = 4.0;
+    params.t_unload = 6.0;
+    params.items_per_truck_in = 30;
+    params.pallets_per_truck_in = 2;
+    params.items_per_ktya_in = 5;
+    params.ktya_per_pallet = 4;
+    params.arr_truck_out = 5.0;
+    params.t_load = 3.0;
+    params.t_load_min = 1.5;
+    params.t_load_max = 4.0;
+    params.pallets_per_truck_out = 4;
+    params.rollcages_per_truck_out = 4;
+    params.fill_mean = 2.0;
+    params.fill_min = 1.0;
+    params.fill_max = 3.0;
+    params.cap_kty_stage = 80;
+    params.cap_pallet_buffer = 20;
+    params.init_tare_pool = 500;
+    params.rng_seed = 3;
+    world.apply(SimCommand::Start { map, params });
+    world.apply(SimCommand::SetSpeed(Speed::Max));
+    world.step_until(600.0);
+    let snap = world.snapshot();
+    assert!(
+        snap.trucks_in_done > 0,
+        "expected inbound trucks, metrics={:?}",
+        world.metrics
+    );
+    assert!(
+        snap.trucks_out_done > 0 || snap.delivered > 0 || world.metrics.sorted > 0,
+        "expected outbound trucks or cargo flow: in={} out={} del={} sorted={}",
+        snap.trucks_in_done,
+        snap.trucks_out_done,
+        snap.delivered,
+        world.metrics.sorted
+    );
+}
+
+#[test]
+fn stop_clears_graph() {
+    let map = demo_map();
+    let mut world = SimWorld::default();
+    world.apply(SimCommand::Start {
+        map,
+        params: SimParams::default(),
+    });
+    world.step_until(2.0);
+    assert!(!world.snapshot().nodes.is_empty());
+    world.apply(SimCommand::Stop);
+    assert!(world.snapshot().nodes.is_empty());
+    assert_eq!(world.snapshot().spawned, 0);
+}
+
+#[test]
+fn keeps_400_logical_directions_one_to_one() {
+    let map = demo_map();
+    let mut world = SimWorld::default();
+    let mut params = SimParams::default();
+    params.num_directions = ANALYTICS_NUM_DIRECTIONS;
+    world.apply(SimCommand::Start { map, params });
+    assert_eq!(world.params.num_directions, 400);
+    assert_eq!(world.chute_count(), DEMO_CHUTES as usize);
+    assert_ne!(world.sink_for_dir(0), world.sink_for_dir(15));
+    assert_ne!(world.sink_for_dir(0), world.sink_for_dir(399));
+}
+
+#[test]
+fn every_chute_reachable_from_some_intake() {
+    let map = demo_map();
+    let adj = build_adjacency(&map);
+    let mut seen = std::collections::HashSet::new();
+    let mut q = std::collections::VecDeque::new();
+    for dock in map.tiles().filter(|t| t.kind == TileKind::DockIn) {
+        q.push_back(dock.node_id());
+        seen.insert(dock.node_id());
+    }
+    while let Some(n) = q.pop_front() {
+        if let Some(neis) = adj.get(&n) {
+            for (_, m) in neis {
+                if seen.insert(*m) {
+                    q.push_back(*m);
+                }
+            }
+        }
+    }
+    let reachable_chutes = map
+        .tiles()
+        .filter(|t| t.kind == TileKind::Sink && seen.contains(&t.node_id()))
+        .count();
+    assert_eq!(
+        reachable_chutes, DEMO_CHUTES as usize,
+        "union of DockINs must reach every direction chute"
+    );
+}
+
+#[test]
+fn sorter_does_not_reach_foreign_direction_chutes() {
+    let map = demo_map();
+    let adj = build_adjacency(&map);
+    let sink0 = map
+        .tiles()
+        .find(|t| t.kind == TileKind::Sink && t.sink_dir == 0)
+        .expect("chute0");
+    let sorter0 = map
+        .tiles()
+        .find(|t| t.kind == TileKind::Sorter && t.pos.y == sink0.pos.y)
+        .expect("sorter0")
+        .node_id();
+    let mut seen = std::collections::HashSet::new();
+    let mut q = std::collections::VecDeque::new();
+    q.push_back(sorter0);
+    seen.insert(sorter0);
+    while let Some(n) = q.pop_front() {
+        if let Some(neis) = adj.get(&n) {
+            for (_, m) in neis {
+                if seen.insert(*m) {
+                    q.push_back(*m);
+                }
+            }
+        }
+    }
+    for dir in 0..40u16 {
+        let sink = map
+            .tiles()
+            .find(|t| t.kind == TileKind::Sink && t.sink_dir == dir)
+            .unwrap()
+            .node_id();
+        assert!(seen.contains(&sink), "sorter0 must reach own dir {dir}");
+    }
+    let foreign = DEMO_DIRS - 1;
+    assert_ne!(sorter_for_dir(foreign), 0);
+    let foreign_sink = map
+        .tiles()
+        .find(|t| t.kind == TileKind::Sink && t.sink_dir == foreign)
+        .unwrap()
+        .node_id();
+    assert!(
+        !seen.contains(&foreign_sink),
+        "sorter0 must NOT reach foreign direction {foreign}"
+    );
+}
+
+#[test]
+fn sink_not_adjacent_to_dock_out() {
+    let map = demo_map();
+    let adj = build_adjacency(&map);
+    for sink in map.tiles().filter(|t| t.kind == TileKind::Sink) {
+        let sid = sink.node_id();
+        if let Some(neis) = adj.get(&sid) {
+            for (_, n) in neis {
+                let is_gate = map
+                    .get(*n)
+                    .map(|t| t.kind == TileKind::DockOut)
+                    .unwrap_or(false);
+                assert!(
+                    !is_gate,
+                    "chute {:?} must not connect directly to a gate",
+                    sid
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn chute_path_must_visit_sorter() {
+    let map = demo_map();
+    let adj = build_adjacency(&map);
+    let source = map
+        .tiles()
+        .find(|t| t.kind == TileKind::Source)
+        .expect("source")
+        .node_id();
+    let sink = map
+        .tiles()
+        .find(|t| t.kind == TileKind::Sink && t.sink_dir == 0)
+        .expect("sink0")
+        .node_id();
+
+    let mut parent = std::collections::HashMap::new();
+    let mut q = std::collections::VecDeque::new();
+    q.push_back(source);
+    parent.insert(source, source);
+    while let Some(n) = q.pop_front() {
+        if n == sink {
+            break;
+        }
+        if let Some(neis) = adj.get(&n) {
+            for (_, m) in neis {
+                if parent.contains_key(m) {
+                    continue;
+                }
+                parent.insert(*m, n);
+                q.push_back(*m);
+            }
+        }
+    }
+    assert!(parent.contains_key(&sink), "source must reach sink 0");
+    let mut cur = sink;
+    let mut saw_sorter = false;
+    while cur != source {
+        if map.get(cur).map(|t| t.kind) == Some(TileKind::Sorter) {
+            saw_sorter = true;
+            break;
+        }
+        cur = parent[&cur];
+    }
+    assert!(saw_sorter, "path to chute 0 must visit a Sorter");
+}
+
+#[test]
+fn sorter_l_connects_east_at_rot0() {
+    let mut map = Map::from_document(MapDocument::empty(8, 8));
+    let _ = map.place(Tile::new(CellPos::new(1, 1), TileKind::Source));
+    let mut sorter = Tile::new(CellPos::new(2, 1), TileKind::Sorter);
+    sorter.size = TileSize::L;
+    sorter.rot = Rot(0);
+    let _ = map.place(sorter);
+    let mut sink = Tile::new(CellPos::new(4, 1), TileKind::Sink);
+    sink.sink_dir = 0;
+    let _ = map.place(sink);
+    let adj = build_adjacency(&map);
+    let s = CellPos::new(2, 1);
+    let sn = map.node_at(s).unwrap();
+    let outs: Vec<_> = adj.get(&sn).map(|v| v.clone()).unwrap_or_default();
+    assert!(
+        outs.iter().any(|(_, n)| map.get(*n).map(|t| t.kind) == Some(TileKind::Sink)),
+        "sorter L rot0 should reach sink to the east"
+    );
+    let _ = connects(
+        map.get(sn).unwrap(),
+        map.get(map.node_at(CellPos::new(4, 1)).unwrap()).unwrap(),
+    );
+}
+
+#[test]
+fn every_sorter_line_reachable() {
+    let map = demo_map();
+    let adj = build_adjacency(&map);
+    let mut seen = std::collections::HashSet::new();
+    let mut q = std::collections::VecDeque::new();
+    for dock in map.tiles().filter(|t| t.kind == TileKind::DockIn) {
+        q.push_back(dock.node_id());
+        seen.insert(dock.node_id());
+    }
+    while let Some(n) = q.pop_front() {
+        if let Some(neis) = adj.get(&n) {
+            for (_, m) in neis {
+                if seen.insert(*m) {
+                    q.push_back(*m);
+                }
+            }
+        }
+    }
+    let reachable_sorters = map
+        .tiles()
+        .filter(|t| t.kind == TileKind::Sorter && seen.contains(&t.node_id()))
+        .count();
+    assert_eq!(
+        reachable_sorters, DEMO_SORTERS as usize,
+        "union of DockINs must reach all sorter lines"
+    );
+}
+
+#[test]
+fn belt_tiles_are_single_file() {
+    // Belts keep a small multi-slot capacity so merge tees can drain without
+    // hard deadlocks; soft_cap still throttles intake (§2.3 singulation pressure).
+    assert_eq!(TileKind::ConveyorStraight.default_capacity(), 3);
+    assert_eq!(TileKind::ConveyorTee.default_capacity(), 3);
+    assert_eq!(TileKind::Buffer.default_capacity(), 6);
+    let mainline = Tile {
+        pos: CellPos::new(0, 0),
+        kind: TileKind::Buffer,
+        rot: Rot(0),
+        size: TileSize::L,
+        sink_dir: 0,
+    };
+    assert_eq!(mainline.capacity(), 20, "L buffer holds a dense local stream");
+    let ind = Tile::new(CellPos::new(1, 0), TileKind::ConveyorStraight);
+    assert_eq!(ind.capacity(), 3, "M belt cells share tee-safe slot count");
+}
+
+#[test]
+fn logical_dir_399_maps_to_last_chute() {
+    let map = demo_map();
+    let mut world = SimWorld::default();
+    let params = SimParams::default();
+    world.apply(SimCommand::Start {
+        map: map.clone(),
+        params,
+    });
+    assert_eq!(world.params.num_directions, 400);
+    let last = map
+        .tiles()
+        .find(|t| t.kind == TileKind::Sink && t.sink_dir == DEMO_DIRS - 1)
+        .map(|t| t.node_id());
+    let first = map
+        .tiles()
+        .find(|t| t.kind == TileKind::Sink && t.sink_dir == 0)
+        .map(|t| t.node_id());
+    assert_eq!(world.sink_for_dir(399), last);
+    assert_eq!(world.sink_for_dir(0), first);
+}
+
+#[test]
+fn jam_bounce_does_not_lose_items() {
+    let map = demo_map();
+    let mut world = SimWorld::default();
+    let mut params = SimParams::default();
+    params.arr_truck_in = 2.0;
+    params.t_unload = 1.0;
+    params.items_per_truck_in = 50;
+    params.arr_truck_out = 10.0;
+    params.t_load = 5.0;
+    params.pallets_per_truck_out = 12;
+    params.rollcages_per_truck_out = 12;
+    params.rng_seed = 7;
+    world.apply(SimCommand::Start { map, params });
+    world.apply(SimCommand::SetSpeed(Speed::Max));
+    world.step_until(30.0);
+    let snap = world.snapshot();
+    let live = snap.live_items as u64;
+    // delivered can exceed spawned only if aggregate payloads invent ids — parcels should not.
+    assert!(
+        snap.delivered <= snap.spawned + 1,
+        "delivered {} > spawned {}",
+        snap.delivered,
+        snap.spawned
+    );
+    assert!(
+        live + snap.dropped <= snap.spawned + 200,
+        "runaway live={live} drop={} spawned={}",
+        snap.dropped,
+        snap.spawned
+    );
+    assert!(
+        world.count_orphaned_items() == 0,
+        "orphaned items not on any node queue/serving"
+    );
+}
+
+#[test]
+fn interactive_does_not_stall_for_hours() {
+    let map = demo_map();
+    let mut world = SimWorld::default();
+    let mut params = SimParams::interactive();
+    params.rng_seed = 1;
+    world.apply(SimCommand::Start { map, params });
+    world.apply(SimCommand::SetSpeed(Speed::Max));
+
+    let mut last_spawned = 0u64;
+    // 2h catches tee-gridlock / tare death; keep wall-time sane under Max.
+    for hour in 1..=2 {
+        world.step_until(hour as f32 * 3600.0);
+        let snap = world.snapshot();
+        let d = world.ops_diag();
+        assert!(
+            snap.spawned > last_spawned,
+            "intake stall by H{hour}: spawned={} (was {last_spawned}) sorted={} del={} live={} stage={}/{} jam={} orphans={} tare={} ktya={} pal={} ship={} pending_ship={} in_trucks={} cargo={} chute={} chute_e/o/w/f={:?} by_kind={:?}",
+            snap.spawned,
+            world.metrics.sorted,
+            snap.delivered,
+            snap.live_items,
+            d.kty_stage,
+            d.kty_stage_cap,
+            snap.jammed_nodes,
+            world.count_orphaned_items(),
+            d.tare_pool,
+            d.live_ktya,
+            d.live_pallets,
+            d.ship_cargo,
+            d.ship_pending,
+            d.inbound_trucks,
+            d.inbound_cargo,
+            d.chute_cargo,
+            world.chute_pressure(),
+            world.live_items_by_kind(),
+        );
+        last_spawned = snap.spawned;
+    }
+    let snap = world.snapshot();
+    assert!(
+        snap.delivered > 0 || world.metrics.sorted > 100,
+        "expected flow over 2h: del={} sorted={}",
+        snap.delivered,
+        world.metrics.sorted
+    );
+}

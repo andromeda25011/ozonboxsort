@@ -1,0 +1,160 @@
+//! ozonboxsort — sorting-center constructor + headless DES simulator.
+
+mod assets;
+mod build;
+mod cli;
+mod map;
+mod sim;
+mod ui;
+mod view;
+
+use bevy::prelude::*;
+use build::{EditorState, MapRes, ParamsRes};
+use map::demo_map;
+use sim::{SimParams, SimRes, SnapCache};
+use view::RebuildMap;
+
+#[derive(Resource, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum AppMode {
+    #[default]
+    Build,
+    Run,
+}
+
+fn main() {
+    let raw: Vec<String> = std::env::args().skip(1).collect();
+    let action = match cli::parse_args(&raw) {
+        Ok(a) => a,
+        Err(e) if e == "__help__" => {
+            cli::print_help();
+            return;
+        }
+        Err(e) => {
+            eprintln!("error: {e}");
+            eprintln!();
+            cli::print_help();
+            std::process::exit(2);
+        }
+    };
+
+    match action {
+        cli::CliAction::Help => cli::print_help(),
+        cli::CliAction::Bench(args) => {
+            if let Err(e) = cli::run_bench(args) {
+                eprintln!("bench failed: {e}");
+                std::process::exit(1);
+            }
+        }
+        cli::CliAction::Gui => run_gui(),
+    }
+}
+
+fn run_gui() {
+    let asset_path = assets::assets_path();
+    App::new()
+        .add_plugins(
+            DefaultPlugins
+                .set(WindowPlugin {
+                    primary_window: Some(Window {
+                        title: "ozonboxsort — sorting center".into(),
+                        resolution: (1520, 920).into(),
+                        ..default()
+                    }),
+                    ..default()
+                })
+                .set(AssetPlugin {
+                    file_path: asset_path,
+                    ..default()
+                }),
+        )
+        .insert_resource(ClearColor(ui::theme::BG_APP))
+        .insert_resource(AppMode::Build)
+        .insert_resource(ui::Lang::Ru)
+        .insert_resource(EditorState::default())
+        .insert_resource(MapRes(demo_map()))
+        .insert_resource(ParamsRes(SimParams::default()))
+        .insert_resource(SimRes::default())
+        .insert_resource(SnapCache::default())
+        .insert_resource(RebuildMap {
+            needed: true,
+            highlight_errors: Vec::new(),
+        })
+        .insert_resource(assets::GameAssets::default())
+        .insert_resource(ui::UiBuilt::default())
+        .add_systems(
+            Startup,
+            (
+                assets::load_assets,
+                setup_camera,
+                view::spawn_floor,
+                save_demo_map_if_missing,
+            ),
+        )
+        .add_systems(
+            Update,
+            (
+                ui::setup_ui_when_font_ready,
+                build::track_ui_hover,
+                build::editor_keyboard,
+                build::editor_pointer,
+                build::update_ghost,
+                build::camera_pan_zoom,
+                ui::palette_clicks,
+                ui::hand_clicks,
+                ui::action_clicks,
+                ui::speed_clicks,
+                ui::style_buttons,
+                ui::refresh_palette_selection,
+                ui::refresh_speed_selection,
+                ui::refresh_mode_chrome,
+                ui::refresh_localized,
+                ui::tweak_params,
+            ),
+        )
+        .add_systems(
+            Update,
+            (
+                sim_tick,
+                (
+                    ui::update_hud,
+                    view::rebuild_map_visuals,
+                    view::animate_belts,
+                    view::sync_items,
+                    view::sync_jam_overlays,
+                    view::sync_trucks,
+                    view::sync_cargo_bars,
+                )
+                    .after(sim_tick),
+            ),
+        )
+        .run();
+}
+
+fn setup_camera(mut commands: Commands, map: Res<MapRes>) {
+    let (w, h) = map.0.bounds.world_size();
+    commands.spawn((
+        Camera2d,
+        Projection::Orthographic(OrthographicProjection {
+            scale: 1.0,
+            ..OrthographicProjection::default_2d()
+        }),
+        Transform::from_xyz(w * 0.45, h * 0.45, 0.0),
+    ));
+}
+
+fn sim_tick(time: Res<Time>, mut sim: ResMut<SimRes>, mut snap: ResMut<SnapCache>, mode: Res<AppMode>) {
+    if *mode == AppMode::Run {
+        sim.0.tick(time.delta_secs());
+    }
+    snap.0 = sim.0.snapshot();
+}
+
+fn save_demo_map_if_missing(map: Res<MapRes>) {
+    let dir = build::maps_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("demo.ron");
+    // Always refresh shipped demo so layout stays in sync with code.
+    if let Err(e) = map.0.to_document().save_ron(&path) {
+        eprintln!("demo map save: {e}");
+    }
+}

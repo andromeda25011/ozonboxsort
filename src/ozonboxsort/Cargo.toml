@@ -1,0 +1,16 @@
+[package]
+name = "ozonboxsort"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "ozonboxsort"
+path = "src/main.rs"
+
+[dependencies]
+bevy = "0.17"
+libobj = { path = "../libobj" }
+serde = { version = "1", features = ["derive"] }
+ron = "0.8"
+rand = { version = "0.8", features = ["small_rng"] }
+rand_distr = "0.4"
