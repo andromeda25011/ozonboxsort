@@ -780,6 +780,39 @@ pub fn run_bench(mut args: BenchArgs) -> Result<(), String> {
             println!("                 {:<40} {:>8.0} m²", zone.label(), m2);
         }
         println!();
+        // Bottleneck ranking (§5.3): operations ranked by cumulative blocked time —
+        // the model surfacing its own узкие места, not just an external plot.
+        let mut ops = world.op_stats();
+        ops.retain(|(k, a)| {
+            a.blocked_time > 0.0 && !matches!(k, TileKind::Wall | TileKind::Floor)
+        });
+        ops.sort_by(|a, b| {
+            b.1.blocked_time
+                .partial_cmp(&a.1.blocked_time)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+        println!("bottlenecks    (ops by blocked time — higher = more starved/blocked)");
+        if ops.is_empty() {
+            println!("  (none measurable)");
+        } else {
+            for (k, a) in ops.iter().take(5) {
+                let pct = if end.time > 0.0 && a.nodes > 0 {
+                    (a.blocked_time / (end.time * a.nodes as f32) * 100.0).min(100.0)
+                } else {
+                    0.0
+                };
+                println!(
+                    "  {:<12} blocked {:>8.0} s  ({:>4.1}% node-time)  nodes={:<3} cargo={} queue={}",
+                    op_label(*k),
+                    a.blocked_time,
+                    pct,
+                    a.nodes,
+                    a.cargo,
+                    a.queue
+                );
+            }
+        }
+        println!();
         println!("steady rates   (after warmup)");
         println!("  spawned      {r_spawn:>10.0} /h");
         println!("  sorted       {r_sorted:>10.0} /h   ({util_sorted:.1}% of target)");

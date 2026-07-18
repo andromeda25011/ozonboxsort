@@ -88,6 +88,50 @@ fn write_demo_ron_file() {
 }
 
 #[test]
+fn same_seed_is_reproducible() {
+    // Guards the BTreeMap + sorted-iteration determinism fix from regressing.
+    fn run() -> (u64, u64, u64, u64, u64, u64, u64, u64) {
+        let mut w = SimWorld::default();
+        let mut p = SimParams::analytics();
+        p.rng_seed = 20_240_718;
+        w.apply(SimCommand::Start {
+            map: demo_map(),
+            params: p,
+        });
+        w.apply(SimCommand::SetSpeed(Speed::Max));
+        w.step_until(600.0);
+        let m = &w.metrics;
+        (
+            m.spawned, m.sorted, m.delivered, m.nonsort, m.scrap, m.noread, m.misload, m.fall,
+        )
+    }
+    assert_eq!(
+        run(),
+        run(),
+        "two runs with the same seed must produce identical metrics"
+    );
+}
+
+#[test]
+fn analytics_params_match_spec() {
+    // Freezes the params-vs-specification.md audit so drift is caught at compile-of-tests.
+    let p = SimParams::analytics();
+    assert_eq!(p.target_items_per_hour, 100_000.0);
+    assert_eq!(p.num_directions, 400);
+    assert_eq!(p.p_nonsort, 0.04);
+    assert_eq!(p.p_scrap, 0.20);
+    assert_eq!(p.fill_mean, 24.0);
+    assert_eq!(p.fill_min, 12.0);
+    assert_eq!(p.fill_max, 30.0);
+    assert_eq!(p.cap_chute, 40);
+    assert_eq!(p.cap_ship_buffer, 300);
+    assert_eq!(p.rollcage_capacity, 24);
+    assert_eq!(p.items_per_truck_in, 17_280);
+    assert_eq!(p.pallets_per_truck_out, 16);
+    assert_eq!(p.rollcages_per_truck_out, 16);
+}
+
+#[test]
 fn sim_delivers_items() {
     let map = demo_map();
     let mut world = SimWorld::default();

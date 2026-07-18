@@ -185,7 +185,10 @@ impl SimParams {
             mttr_sealer: 5.0 * 60.0,
             mtbf_erector: 4.0 * 3600.0,
             mttr_erector: 10.0 * 60.0,
-            erector_ktya_per_h: 1_200.0,
+            // §4.4: 2 case-erector machines (600–1200 КТЯ/ч each). Provisioning the
+            // full 2-machine capacity (not just base need ~1200/h) keeps the tare pool
+            // off its knife-edge so a sorter is never starved of empty КТЯ.
+            erector_ktya_per_h: 2_400.0,
             n_manual_workers: 22,
             rng_seed: 42,
             max_visible_items: 120,
