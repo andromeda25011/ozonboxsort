@@ -1,0 +1,18 @@
+# Keep the build context small and reproducible. Everything not listed here
+# is sent to the build and is available to `cargo build`.
+
+# Rust build artifacts (rebuilt inside the image).
+target/
+
+# Version control metadata.
+.git/
+
+# Rendered presentation output (source stays; only the build tree is dropped).
+presentation/build/
+
+# Heavy media that the build never needs.
+*.mp4
+doc/*.pdf
+
+# Local agent/tooling state.
+.claude/
