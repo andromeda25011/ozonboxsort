@@ -12,7 +12,7 @@ mod tests;
 pub use calendar::{CalendarDuration, SimCalendar};
 pub use params::{SimParams, ANALYTICS_KTYA_OPEN_PER_HOUR};
 pub use snapshot::{HistorySample, SnapCache, TruckKind};
-pub use world::{SimCommand, SimMetrics, SimWorld, Speed};
+pub use world::{OpAgg, SimCommand, SimMetrics, SimWorld, Speed};
 
 use bevy::prelude::Resource;
 

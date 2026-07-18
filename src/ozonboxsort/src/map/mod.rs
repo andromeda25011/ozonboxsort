@@ -3,10 +3,12 @@
 pub mod ports;
 mod validate;
 pub mod demo;
+pub mod area;
 
 pub use ports::{Dir, build_adjacency};
 pub use validate::validate_map;
 pub use demo::demo_map;
+pub use area::AreaReport;
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -313,7 +315,9 @@ impl Tile {
 }
 
 /// Stable id for a graph node (anchor cell of a tile).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// `Ord` is derived so the sim can key nodes in a `BTreeMap` for deterministic,
+/// seed-reproducible iteration (HashMap order is randomized per process).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct NodeId(pub i32, pub i32);
 
 impl NodeId {

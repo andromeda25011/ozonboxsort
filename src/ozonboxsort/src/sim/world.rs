@@ -12,7 +12,7 @@ use crate::map::{build_adjacency, Map, NodeId, TileKind, TILE_PX};
 use rand::rngs::SmallRng;
 use rand::{Rng, SeedableRng};
 use std::cmp::Ordering;
-use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet, VecDeque};
 
 const APPROACH_SECS: f32 = 1.5;
 const DEPART_SECS: f32 = 1.0;
@@ -323,15 +323,54 @@ pub struct OpsDiag {
     pub events_queued: u32,
 }
 
+/// Aggregated live state for one operation type (all nodes of a `TileKind`).
+/// `throughput` and `blocked_time` are cumulative counters; `cargo`/`queue` are
+/// instantaneous snapshots. Used by the analytics CSV export (per-operation metrics).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OpAgg {
+    pub nodes: u32,
+    pub throughput: u64,
+    pub blocked_time: f32,
+    pub cargo: u32,
+    pub queue: u32,
+    pub jammed: u32,
+    pub down: u32,
+    pub capacity: u32,
+}
+
+/// Flow-order rank for an operation kind (intake → dispatch), for stable report order.
+pub fn op_flow_order(kind: TileKind) -> u8 {
+    match kind {
+        TileKind::DockIn => 0,
+        TileKind::Depalletizer => 1,
+        TileKind::Source => 2,
+        TileKind::Singulator => 3,
+        TileKind::Scanner => 4,
+        TileKind::Sorter => 5,
+        TileKind::Sink => 6,
+        TileKind::Buffer => 7,
+        TileKind::Seal => 8,
+        TileKind::Palletizer => 9,
+        TileKind::ShipBuffer => 10,
+        TileKind::DockOut => 11,
+        TileKind::ManualSort => 12,
+        TileKind::ConveyorStraight | TileKind::ConveyorTurn | TileKind::ConveyorTee => 13,
+        TileKind::Wall | TileKind::Floor => 14,
+    }
+}
+
 pub struct SimWorld {
     pub time: f32,
     pub speed: Speed,
     pub params: SimParams,
     pub metrics: SimMetrics,
     pub running: bool,
-    nodes: HashMap<NodeId, NodeState>,
-    items: HashMap<u64, Item>,
-    trucks: HashMap<u64, Truck>,
+    // BTreeMap (not HashMap) so iteration order is deterministic across processes;
+    // several run-time loops draw RNG / schedule events in iteration order, so this
+    // is required for `--seed` to reproduce a run bit-for-bit.
+    nodes: BTreeMap<NodeId, NodeState>,
+    items: BTreeMap<u64, Item>,
+    trucks: BTreeMap<u64, Truck>,
     adj: HashMap<NodeId, Vec<(crate::map::Dir, NodeId)>>,
     events: BinaryHeap<Event>,
     next_item_id: u64,
@@ -374,9 +413,9 @@ pub struct SimWorld {
     palletizer_nodes: Vec<NodeId>,
     singulator_nodes: Vec<NodeId>,
     /// Directions currently accumulating on each palletizer (§3а.8).
-    palletizer_dirs: HashMap<NodeId, Vec<u16>>,
+    palletizer_dirs: BTreeMap<NodeId, Vec<u16>>,
     /// Parcel item counts stacked on each palletizer before flush.
-    palletizer_items: HashMap<NodeId, u32>,
+    palletizer_items: BTreeMap<NodeId, u32>,
     /// Erector unavailable until this sim time (§4.4).
     erector_down_until: f32,
     erector_next_fail_at: f32,
@@ -409,9 +448,9 @@ impl Default for SimWorld {
             params: SimParams::default(),
             metrics: SimMetrics::default(),
             running: false,
-            nodes: HashMap::new(),
-            items: HashMap::new(),
-            trucks: HashMap::new(),
+            nodes: BTreeMap::new(),
+            items: BTreeMap::new(),
+            trucks: BTreeMap::new(),
             adj: HashMap::new(),
             events: BinaryHeap::new(),
             next_item_id: 1,
@@ -441,8 +480,8 @@ impl Default for SimWorld {
             seal_nodes: Vec::new(),
             palletizer_nodes: Vec::new(),
             singulator_nodes: Vec::new(),
-            palletizer_dirs: HashMap::new(),
-            palletizer_items: HashMap::new(),
+            palletizer_dirs: BTreeMap::new(),
+            palletizer_items: BTreeMap::new(),
             erector_down_until: 0.0,
             erector_next_fail_at: 0.0,
             conv_next_fail_at: 0.0,
@@ -507,7 +546,13 @@ impl SimWorld {
         self.running = true;
         self.speed = Speed::X1;
 
-        for tile in map.tiles() {
+        // Deterministic tile order: HashMap iteration is randomized per process, and
+        // per-tile RNG draws below (next_fail_at, and truck/gate scheduling further
+        // down) must be assigned identically every run for `--seed` to reproduce.
+        let mut ordered_tiles: Vec<&crate::map::Tile> = map.tiles().collect();
+        ordered_tiles.sort_by_key(|t| (t.pos.y, t.pos.x));
+
+        for tile in ordered_tiles.iter().copied() {
             if !tile.kind.is_traversable() {
                 continue;
             }
@@ -609,6 +654,13 @@ impl SimWorld {
                 .unwrap_or((0, 0, 0))
         });
         self.ship_buffers.sort_by_key(|id| (id.0, id.1));
+        // Deterministic order for every cached node list that later drives RNG draws
+        // (truck arrivals per dock, gate jitter) or first-match routing.
+        self.dock_ins.sort_by_key(|id| (id.0, id.1));
+        self.dock_outs.sort_by_key(|id| (id.0, id.1));
+        self.seal_nodes.sort_by_key(|id| (id.0, id.1));
+        self.palletizer_nodes.sort_by_key(|id| (id.0, id.1));
+        self.singulator_nodes.sort_by_key(|id| (id.0, id.1));
         self.build_dir_to_sink_map();
         self.tare_pool = self.params.init_tare_pool;
         self.pallet_pool = self.params.init_pallet_pool;
@@ -658,7 +710,11 @@ impl SimWorld {
             }
         }
 
-        for tile in map.tiles().filter(|t| t.kind == TileKind::Source) {
+        for tile in ordered_tiles
+            .iter()
+            .copied()
+            .filter(|t| t.kind == TileKind::Source)
+        {
             let source = tile.node_id();
             if self.sources_fed_by_dock.contains(&source) {
                 continue;
@@ -791,6 +847,26 @@ impl SimWorld {
         }
         self.update_item_progress();
         self.update_truck_progress();
+    }
+
+    /// Per-operation-kind aggregate of live node state, sorted in flow order.
+    /// Feeds the analytics CSV (per-operation throughput / blocked-time / occupancy).
+    pub fn op_stats(&self) -> Vec<(TileKind, OpAgg)> {
+        let mut by_kind: HashMap<TileKind, OpAgg> = HashMap::new();
+        for n in self.nodes.values() {
+            let a = by_kind.entry(n.kind).or_default();
+            a.nodes += 1;
+            a.throughput += n.throughput;
+            a.blocked_time += n.blocked_time;
+            a.cargo += n.cargo;
+            a.queue += n.queue.len() as u32;
+            a.jammed += u32::from(n.jammed);
+            a.down += u32::from(n.down);
+            a.capacity += n.capacity;
+        }
+        let mut v: Vec<(TileKind, OpAgg)> = by_kind.into_iter().collect();
+        v.sort_by_key(|(k, _)| op_flow_order(*k));
+        v
     }
 
     /// Lightweight ops counters for CLI / HUD diagnostics.

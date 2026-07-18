@@ -3,9 +3,9 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use crate::map::{demo_map, validate_map, Map, MapDocument};
+use crate::map::{demo_map, validate_map, AreaReport, Map, MapDocument, TileKind};
 use crate::sim::{
-    CalendarDuration, SimCalendar, SimCommand, SimMetrics, SimParams, SimWorld, Speed,
+    CalendarDuration, OpAgg, SimCalendar, SimCommand, SimMetrics, SimParams, SimWorld, Speed,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +53,10 @@ pub struct BenchArgs {
     pub json: bool,
     pub quiet: bool,
     pub verbose: bool,
+    /// If set, write per-operation + global metrics time-series CSVs.
+    pub csv: Option<PathBuf>,
+    /// If set, write the final JSON summary object to this file.
+    pub json_out: Option<PathBuf>,
 }
 
 impl Default for BenchArgs {
@@ -73,6 +77,8 @@ impl Default for BenchArgs {
             json: false,
             quiet: false,
             verbose: false,
+            csv: None,
+            json_out: None,
         }
     }
 }
@@ -101,7 +107,10 @@ OTHER:
   --seed <U64>      RNG seed (default: 1)
   --map <PATH>      RON map path (default: built-in demo)
   --chunk <F>       Sim seconds between progress prints (default: 30)
-  --json            Print final report as one JSON object
+  --csv <PATH>      Write per-operation time-series CSV (+ <stem>.global.csv)
+                    aggregated at 1min / 1h / 12h / 24h intervals
+  --json            Print final report as one JSON object (stdout)
+  --json-out <PATH> Write the final JSON summary object to a file
   --quiet           No progress lines (final report only)
   --verbose         Extra ops diagnostics each progress tick
 
@@ -193,8 +202,14 @@ fn parse_bench(args: &[String]) -> Result<BenchArgs, String> {
             "--chunk" => {
                 out.chunk_seconds = next_f32(args, &mut i, a)?;
             }
+            "--csv" => {
+                out.csv = Some(PathBuf::from(next_str(args, &mut i, a)?));
+            }
             "--json" => {
                 out.json = true;
+            }
+            "--json-out" => {
+                out.json_out = Some(PathBuf::from(next_str(args, &mut i, a)?));
             }
             "--quiet" => {
                 out.quiet = true;
@@ -286,9 +301,166 @@ fn rate(delta: u64, hours: f32) -> f32 {
     }
 }
 
-pub fn run_bench(args: BenchArgs) -> Result<(), String> {
+/// One time-stamped snapshot for the analytics CSV export.
+struct CsvSample {
+    time: f32,
+    m: SimMetrics,
+    live: u32,
+    jammed: u32,
+    truck_q: u32,
+    ops: Vec<(TileKind, OpAgg)>,
+}
+
+fn take_csv_sample(world: &SimWorld) -> CsvSample {
+    let s = world.snapshot();
+    CsvSample {
+        time: world.time,
+        m: world.metrics.clone(),
+        live: s.live_items,
+        jammed: s.jammed_nodes,
+        truck_q: s.truck_queue,
+        ops: world.op_stats(),
+    }
+}
+
+/// Sample nearest a target time (samples are sorted ascending by time).
+fn nearest_sample(samples: &[CsvSample], target: f32) -> &CsvSample {
+    let mut best = 0usize;
+    let mut best_d = f32::INFINITY;
+    for (i, s) in samples.iter().enumerate() {
+        let d = (s.time - target).abs();
+        if d < best_d {
+            best_d = d;
+            best = i;
+        }
+        if s.time > target + 1e-3 {
+            break;
+        }
+    }
+    &samples[best]
+}
+
+fn op_agg_for<'a>(sample: &'a CsvSample, kind: TileKind) -> OpAgg {
+    sample
+        .ops
+        .iter()
+        .find(|(k, _)| *k == kind)
+        .map(|(_, a)| *a)
+        .unwrap_or_default()
+}
+
+/// `metrics.csv` -> `metrics.global.csv`.
+fn global_csv_path(base: &std::path::Path) -> PathBuf {
+    let stem = base.file_stem().and_then(|s| s.to_str()).unwrap_or("metrics");
+    let ext = base.extension().and_then(|s| s.to_str()).unwrap_or("csv");
+    base.with_file_name(format!("{stem}.global.{ext}"))
+}
+
+/// Write the per-operation + global time-series CSVs from the recorded samples,
+/// aggregated at 1min / 1h / 12h / 24h grains. Returns the two paths written.
+fn write_csv_reports(
+    samples: &[CsvSample],
+    base: &std::path::Path,
+) -> std::io::Result<(PathBuf, PathBuf)> {
+    let grains: [(&str, f32); 4] = [
+        ("1min", 60.0),
+        ("1h", 3600.0),
+        ("12h", 43200.0),
+        ("24h", 86400.0),
+    ];
+    let end_time = samples.last().map(|s| s.time).unwrap_or(0.0);
+
+    let mut op = String::from(
+        "interval,bucket_start_s,bucket_end_s,operation,nodes,items_processed,throughput_per_h,blocked_s,blocked_pct,cargo_end,queue_end\n",
+    );
+    let mut g = String::from(
+        "interval,bucket_start_s,bucket_end_s,spawned,sorted,delivered,nonsort,scrap,noread,misload,fall,seal_fail,tare_empty,live_items,jammed_nodes,truck_queue,spawned_per_h,sorted_per_h,delivered_per_h\n",
+    );
+
+    for (label, grain) in grains {
+        // Only emit a grain if the run is at least one bucket long.
+        if grain > end_time + 1.0 {
+            continue;
+        }
+        let mut prev = &samples[0];
+        let mut b = grain;
+        while b <= end_time + 1e-3 {
+            let cur = nearest_sample(samples, b);
+            let window = (cur.time - prev.time).max(1e-6);
+            let bstart = prev.time;
+            let bend = cur.time;
+
+            // global row
+            let d = |now: u64, was: u64| now.saturating_sub(was);
+            let d_spawn = d(cur.m.spawned, prev.m.spawned);
+            let d_sorted = d(cur.m.sorted, prev.m.sorted);
+            let d_deliv = d(cur.m.delivered, prev.m.delivered);
+            g.push_str(&format!(
+                "{label},{bstart:.0},{bend:.0},{},{},{},{},{},{},{},{},{},{},{},{},{},{:.1},{:.1},{:.1}\n",
+                d_spawn,
+                d_sorted,
+                d_deliv,
+                d(cur.m.nonsort, prev.m.nonsort),
+                d(cur.m.scrap, prev.m.scrap),
+                d(cur.m.noread, prev.m.noread),
+                d(cur.m.misload, prev.m.misload),
+                d(cur.m.fall, prev.m.fall),
+                d(cur.m.seal_fail, prev.m.seal_fail),
+                d(cur.m.tare_empty, prev.m.tare_empty),
+                cur.live,
+                cur.jammed,
+                cur.truck_q,
+                d_spawn as f32 / window * 3600.0,
+                d_sorted as f32 / window * 3600.0,
+                d_deliv as f32 / window * 3600.0,
+            ));
+
+            // per-operation rows
+            for (kind, agg) in &cur.ops {
+                let pa = op_agg_for(prev, *kind);
+                let d_tp = agg.throughput.saturating_sub(pa.throughput);
+                let d_bl = (agg.blocked_time - pa.blocked_time).max(0.0);
+                let per_h = d_tp as f32 / window * 3600.0;
+                let blocked_pct = if agg.nodes > 0 {
+                    (d_bl / (window * agg.nodes as f32) * 100.0).min(100.0)
+                } else {
+                    0.0
+                };
+                op.push_str(&format!(
+                    "{label},{bstart:.0},{bend:.0},{},{},{},{:.1},{:.1},{:.2},{},{}\n",
+                    op_label(*kind),
+                    agg.nodes,
+                    d_tp,
+                    per_h,
+                    d_bl,
+                    blocked_pct,
+                    agg.cargo,
+                    agg.queue,
+                ));
+            }
+            prev = cur;
+            b += grain;
+        }
+    }
+
+    let gpath = global_csv_path(base);
+    std::fs::write(base, op)?;
+    std::fs::write(&gpath, g)?;
+    Ok((base.to_path_buf(), gpath))
+}
+
+/// Compact operation name for the CSV (conveyors collapse to one label).
+fn op_label(kind: TileKind) -> &'static str {
+    match kind {
+        TileKind::ConveyorStraight | TileKind::ConveyorTurn | TileKind::ConveyorTee => "Conveyor",
+        _ => kind.label(),
+    }
+}
+
+pub fn run_bench(mut args: BenchArgs) -> Result<(), String> {
     let map = load_map(args.map_path.as_ref())?;
     let map_name = map.name.clone();
+    let area = AreaReport::compute(&map);
     let report = validate_map(&map);
     if !report.ok {
         let errs = report
@@ -341,6 +513,16 @@ pub fn run_bench(args: BenchArgs) -> Result<(), String> {
         }
     }
 
+    // For CSV export we need samples at least once a minute and aligned to 60 s so
+    // the 1-min / 1-h / 12-h / 24-h buckets land on real samples. Clamp the step.
+    if args.csv.is_some() && (args.chunk_seconds > 60.0 || (60.0 % args.chunk_seconds) > 1e-3) {
+        args.chunk_seconds = 60.0;
+    }
+    let mut samples: Vec<CsvSample> = Vec::new();
+    if args.csv.is_some() {
+        samples.push(take_csv_sample(&world)); // baseline at t=0
+    }
+
     let mut warmup: Option<MetricSnap> = None;
     let mut next_print = args.chunk_seconds.min(target_t);
     let mut t = 0.0_f32;
@@ -356,6 +538,10 @@ pub fn run_bench(args: BenchArgs) -> Result<(), String> {
             world.step_until(step_to);
         }
         t = step_to;
+
+        if args.csv.is_some() {
+            samples.push(take_csv_sample(&world));
+        }
 
         if warmup.is_none() && world.time + 1e-3 >= warmup_t {
             warmup = Some(snap_metrics(&world));
@@ -439,8 +625,7 @@ pub fn run_bench(args: BenchArgs) -> Result<(), String> {
         0.0
     };
 
-    if args.json {
-        println!(
+    let json = format!(
             "{{\
 \"map\":{map_name:?},\
 \"scale\":{:?},\
@@ -477,7 +662,13 @@ pub fn run_bench(args: BenchArgs) -> Result<(), String> {
 \"rate_sorted_per_hour\":{:.1},\
 \"rate_delivered_per_hour\":{:.1},\
 \"util_sorted_pct\":{:.2},\
-\"util_delivered_pct\":{:.2}\
+\"util_delivered_pct\":{:.2},\
+\"envelope_m2\":{:.0},\
+\"process_m2\":{:.0},\
+\"free_m2\":{:.0},\
+\"area_utilization_pct\":{:.1},\
+\"width_m\":{},\
+\"height_m\":{}\
 }}",
             args.scale.label(),
             args.seed,
@@ -514,7 +705,18 @@ pub fn run_bench(args: BenchArgs) -> Result<(), String> {
             r_delivered,
             util_sorted,
             util_delivered,
+            area.envelope_m2,
+            area.process_m2,
+            area.free_m2,
+            area.utilization() * 100.0,
+            area.width_cells,
+            area.height_cells,
         );
+    if let Some(p) = &args.json_out {
+        std::fs::write(p, &json).map_err(|e| format!("write {}: {e}", p.display()))?;
+    }
+    if args.json {
+        println!("{json}");
     } else {
         println!();
         println!("=== throughput report ===");
@@ -559,6 +761,25 @@ pub fn run_bench(args: BenchArgs) -> Result<(), String> {
             d.conv_down
         );
         println!();
+        println!(
+            "facility area  envelope {:.0} m²  ({}×{} m)  ·  {}",
+            area.envelope_m2,
+            area.width_cells,
+            area.height_cells,
+            area.target_verdict()
+        );
+        println!(
+            "               process {:.0} m²  ·  free/aisle {:.0} m²  ·  utilization {:.0}%  ·  target {:.0}–{:.0} m²",
+            area.process_m2,
+            area.free_m2,
+            area.utilization() * 100.0,
+            crate::map::area::AREA_TARGET_LO,
+            crate::map::area::AREA_TARGET_HI,
+        );
+        for (zone, m2) in &area.per_zone {
+            println!("                 {:<40} {:>8.0} m²", zone.label(), m2);
+        }
+        println!();
         println!("steady rates   (after warmup)");
         println!("  spawned      {r_spawn:>10.0} /h");
         println!("  sorted       {r_sorted:>10.0} /h   ({util_sorted:.1}% of target)");
@@ -567,6 +788,22 @@ pub fn run_bench(args: BenchArgs) -> Result<(), String> {
             "  dropped      {:>10.0} /h",
             rate(d_dropped, measure_h)
         );
+    }
+
+    if let Some(path) = &args.csv {
+        if samples.len() < 2 {
+            samples.push(take_csv_sample(&world));
+        }
+        let (op_path, g_path) = write_csv_reports(&samples, path)
+            .map_err(|e| format!("write CSV {}: {e}", path.display()))?;
+        if !args.quiet && !args.json {
+            println!();
+            println!(
+                "csv            per-operation → {}\n               global        → {}",
+                op_path.display(),
+                g_path.display()
+            );
+        }
     }
 
     Ok(())
