@@ -254,6 +254,10 @@ def main(argv=None):
         description="Plot ozonboxsort sorting-center analytics CSVs.")
     parser.add_argument("metrics_csv", help="Path to metrics.csv (per-operation).")
     parser.add_argument("--out", default="./figs", help="Output directory (default: ./figs).")
+    parser.add_argument("--target", type=float, default=None,
+                        help="Target items/h for the reference line. "
+                             "Default: read target_per_hour from a sibling summary.json, "
+                             "else 100000.")
     args = parser.parse_args(argv)
 
     metrics_path = args.metrics_csv
@@ -268,6 +272,22 @@ def main(argv=None):
 
     out_dir = args.out
     os.makedirs(out_dir, exist_ok=True)
+
+    # Resolve the target line: --target > sibling summary.json > 100000 default.
+    global TARGET_THROUGHPUT
+    if args.target is not None:
+        TARGET_THROUGHPUT = args.target
+    else:
+        summary_path = os.path.join(base_dir, "summary.json")
+        try:
+            import json
+            with open(summary_path) as f:
+                tgt = json.load(f).get("target_per_hour")
+            if tgt:
+                TARGET_THROUGHPUT = float(tgt)
+                print(f"target {TARGET_THROUGHPUT:,.0f}/h (from summary.json)")
+        except (OSError, ValueError):
+            pass
 
     odf = _load_csv(metrics_path, "metrics.csv")
     gdf = _load_csv(global_path, "metrics.global.csv")
