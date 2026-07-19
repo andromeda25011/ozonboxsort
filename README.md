@@ -217,9 +217,14 @@ Rust — собственное программное решение, разр�
 
 - [`doc/REPORT.md`](doc/REPORT.md) — отчёт по решению (постановка, подход, структура, результаты, ограничения, выводы).
 - [`doc/specification.md`](doc/specification.md) — аналитическая спецификация процессов (источник всех параметров).
+- [`doc/ANALYTICAL_MODEL.md`](doc/ANALYTICAL_MODEL.md) — теоретико-массовая база (ρ ворот ≈103%, сортер ≈97%, закон Литтла, методология валидации, сопоставимые модели).
+- [`doc/CITATIONS.md`](doc/CITATIONS.md) — инженерная реалистичность с источниками (в т.ч. спецификация 3D-сортера Ozon: 10 000/ч и 600 направлений).
 - [`doc/HACKATHON_ANALYSIS.md`](doc/HACKATHON_ANALYSIS.md) — анализ покрытия требований и рисков.
-- [`doc/RUN.md`](doc/RUN.md) — порядок воспроизводимой проверки.
-- [`presentation/`](presentation/) — видеодемонстрация.
+- [`doc/SCALE_AND_THROUGHPUT.md`](doc/SCALE_AND_THROUGHPUT.md) · [`doc/INDUCTION_RESCALE_SPEC.md`](doc/INDUCTION_RESCALE_SPEC.md) — масштабы модели и план вывода на 100k/ч.
+- [`doc/VIDEO_SCRIPT.md`](doc/VIDEO_SCRIPT.md) — сценарий 7-минутного демо-видео.
+- [`doc/RUN.md`](doc/RUN.md) — порядок воспроизводимой проверки · [`Dockerfile`](Dockerfile).
+- [`doc/figures/`](doc/figures/) — графики метрик · [`analytics/plot_metrics.py`](analytics/plot_metrics.py) — их генератор из CSV.
+- [`presentation/`](presentation/) — видеодемонстрация (done.mp4 / plan.mp4).
 
 ---
 
