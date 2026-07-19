@@ -21,8 +21,14 @@ build_deck() {
     $CHROME --headless=new --no-sandbox --disable-gpu --hide-scrollbars \
       --force-device-scale-factor=1 --window-size=1920,1080 \
       --screenshot="$png" "file://$html" >/dev/null 2>&1
-    # 2. narration -> WAV
-    "$PIPER" --model "$VOICE" --length_scale 1.05 --output_file "$wav" < "$txt" >/dev/null 2>&1
+    # 2. narration -> WAV. Prefer a pre-generated Qwen3-TTS clip if present
+    #    (slideNN.qwen.wav next to the slide); otherwise fall back to Piper.
+    local qwav="$dir/$n.qwen.wav"
+    if [ -s "$qwav" ]; then
+      cp "$qwav" "$wav"
+    else
+      "$PIPER" --model "$VOICE" --length_scale 1.05 --output_file "$wav" < "$txt" >/dev/null 2>&1
+    fi
     # 3. still image + audio (0.4s lead-in, 0.8s tail) -> per-slide MP4
     ffmpeg -y -loglevel error -loop 1 -i "$png" -i "$wav" \
       -filter_complex "[1:a]adelay=400|400,apad=pad_dur=0.8,aresample=48000[a]" \
