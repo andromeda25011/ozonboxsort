@@ -12,7 +12,7 @@ use crate::map::{build_adjacency, Map, NodeId, TileKind, TILE_PX};
 use rand::rngs::SmallRng;
 use rand::{Rng, SeedableRng};
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet, VecDeque};
 
 const APPROACH_SECS: f32 = 1.5;
 const DEPART_SECS: f32 = 1.0;
@@ -259,6 +259,9 @@ enum EventKind {
     PalletBuyTick,
     /// Retry spawning a filled KTYa from a chute after soft-cap deferral.
     FlushChute { sink: NodeId },
+    /// Single coalesced sweep servicing all hard-blocked chutes at once, so a yard
+    /// full of stuck chutes costs O(1) events per tick instead of O(#stuck).
+    FlushSweep,
     /// Soft / retry flush of an under-filled palletizer stack.
     FlushPalletizer { node: NodeId },
     /// Retry forming a rollcage when soft-cap blocked spawn.
@@ -438,6 +441,10 @@ pub struct SimWorld {
     pending_depart: HashMap<NodeId, f32>,
     /// Coalesce FlushChute: sink → soonest scheduled flush time.
     pending_flush: HashMap<NodeId, f32>,
+    /// Chutes hard-blocked on a shared resource (tare / live-cap / pick-belt slot),
+    /// drained by one periodic FlushSweep instead of N self-perpetuating polls.
+    flush_pending: BTreeSet<NodeId>,
+    flush_sweep_armed: bool,
 }
 
 impl Default for SimWorld {
@@ -494,6 +501,8 @@ impl Default for SimWorld {
             inbound_reserved: HashMap::new(),
             pending_depart: HashMap::new(),
             pending_flush: HashMap::new(),
+            flush_pending: BTreeSet::new(),
+            flush_sweep_armed: false,
         }
     }
 }
@@ -666,6 +675,8 @@ impl SimWorld {
         self.pallet_pool = self.params.init_pallet_pool;
         self.pending_depart.clear();
         self.pending_flush.clear();
+        self.flush_pending.clear();
+        self.flush_sweep_armed = false;
         self.erector_down_until = 0.0;
         self.erector_next_fail_at = self.time
             + self.params.mtbf_erector * self.rng.gen_range(0.5..1.5);
@@ -1055,6 +1066,7 @@ impl SimWorld {
                 self.pending_flush.remove(&sink);
                 self.try_flush_chute(sink);
             }
+            EventKind::FlushSweep => self.on_flush_sweep(),
             EventKind::FlushPalletizer { node } => self.on_flush_palletizer(node),
             EventKind::FlushRollcage { cluster } => self.try_spawn_rollcage(cluster),
             EventKind::ConvFail => self.on_conv_fail(),
@@ -2711,6 +2723,33 @@ impl SimWorld {
             .map(|n| n.id)
     }
 
+    /// Defer a hard-blocked chute to the shared flush-sweep instead of scheduling a
+    /// per-chute polling timer (this is what removes the super-linear event growth).
+    fn defer_flush(&mut self, sink: NodeId) {
+        self.flush_pending.insert(sink);
+        self.arm_flush_sweep();
+    }
+
+    /// Ensure exactly one FlushSweep is in flight while chutes are waiting.
+    fn arm_flush_sweep(&mut self) {
+        if !self.flush_sweep_armed && !self.flush_pending.is_empty() {
+            self.flush_sweep_armed = true;
+            self.schedule(self.time + 0.5, EventKind::FlushSweep);
+        }
+    }
+
+    /// Service every currently-blocked chute once, then re-arm if any are still stuck.
+    /// Cost is O(#stuck) work but only one event per 0.5s — not one event per chute.
+    fn on_flush_sweep(&mut self) {
+        self.flush_sweep_armed = false;
+        let due: Vec<NodeId> = self.flush_pending.iter().copied().collect();
+        self.flush_pending.clear();
+        for sink in due {
+            self.try_flush_chute(sink); // re-inserts via defer_flush if still blocked
+        }
+        self.arm_flush_sweep();
+    }
+
     fn try_flush_chute(&mut self, sink: NodeId) {
         let (cargo, fill_target, dir) = match self.nodes.get(&sink) {
             Some(n) if n.kind == TileKind::Sink => (n.cargo, n.fill_target, n.sink_dir),
@@ -2720,7 +2759,7 @@ impl SimWorld {
             // Orphaned remainder waiting for tare to reopen a KTYa.
             if cargo > 0 {
                 if self.tare_pool == 0 {
-                    self.schedule(self.time + 0.5, EventKind::FlushChute { sink });
+                    self.defer_flush(sink);
                     return;
                 }
                 self.tare_pool = self.tare_pool.saturating_sub(1);
@@ -2784,7 +2823,7 @@ impl SimWorld {
             }
         }
         if self.items.len() >= LIVE_ITEMS_SOFT_CAP {
-            self.schedule(self.time + 0.5, EventKind::FlushChute { sink });
+            self.defer_flush(sink);
             return;
         }
         let spawn_at = self.east_neighbor(sink).unwrap_or(sink);
@@ -2795,7 +2834,7 @@ impl SimWorld {
             .unwrap_or(true);
         if dest_blocked {
             // Keep cargo in chute until the pick belt has a free slot.
-            self.schedule(self.time + 0.2, EventKind::FlushChute { sink });
+            self.defer_flush(sink);
             return;
         }
         if let Some(n) = self.nodes.get_mut(&sink) {
@@ -2804,6 +2843,7 @@ impl SimWorld {
             n.soft_flush_at = 0.0;
             n.soft_flush_gen = 0;
         }
+        self.flush_pending.remove(&sink);
         self.spawn_ktya_from_chute(sink, fill_target, dir);
         // Reopen immediately if remainder parcels stay in the chute.
         self.schedule(self.time + 0.001, EventKind::FlushChute { sink });
