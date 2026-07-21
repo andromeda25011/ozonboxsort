@@ -373,9 +373,8 @@ mod tests {
             let mut t = sample();
             t.manipulate(ManipulateConditions {
                 axis: Vec3::Y,
-                torque: 4.0,
+                angular_speed: 4.0,
                 duration: 1.5,
-                max_angular_speed: 6.0,
             });
             let damage = t.barcode().damage;
             if damage > 0.0 {
@@ -403,9 +402,8 @@ mod tests {
         let mut t = sample();
         t.manipulate(ManipulateConditions {
             axis: Vec3::Y,
-            torque: 4.0,
+            angular_speed: 4.0,
             duration: 1.5,
-            max_angular_speed: 6.0,
         });
         assert!(t.body().active_manipulation.is_some());
     }

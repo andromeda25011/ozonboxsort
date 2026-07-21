@@ -231,16 +231,25 @@ pub(crate) fn random_barcode_value() -> u32 {
 }
 
 /// Условия вращения для `manipulate`.
+///
+/// Манипулятор — внешнее устройство, а не сила, действующая через центр
+/// масс товара, поэтому угловая скорость задаётся напрямую, а не через
+/// момент/инерцию: одна и та же манипуляция должна разворачивать любой
+/// товар одинаково, независимо от его массы и формы. (Раньше здесь был
+/// крутящий момент `torque`, поделённый на [`Tovar::moment_of_inertia`] —
+/// но у лёгких тонких товаров вроде конверта момент инерции на порядки
+/// меньше, чем у полноценной коробки при том же моменте, и тот же
+/// manipulate раскручивал их до предельной скорости почти мгновенно,
+/// визуально — рывком, тогда как коробка набирала ту же скорость заметно
+/// медленнее.)
 #[derive(Debug, Clone)]
 pub struct ManipulateConditions {
     /// Ось вращения в мировых координатах (нормализуется автоматически).
     pub axis: Vec3,
-    /// Прикладываемый крутящий момент, Н·м.
-    pub torque: f32,
-    /// Длительность приложения момента, с.
+    /// Угловая скорость, поддерживаемая на время манипуляции, рад/с.
+    pub angular_speed: f32,
+    /// Длительность манипуляции, с.
     pub duration: f32,
-    /// Ограничение угловой скорости, рад/с.
-    pub max_angular_speed: f32,
 }
 
 /// Текущая манипуляция (момент прикладывается, пока `elapsed < duration`).
@@ -336,10 +345,11 @@ pub trait Tovar {
     fn body(&self) -> &RigidBody;
     fn body_mut(&mut self) -> &mut RigidBody;
 
-    /// Вращает объект по заданным условиям в соответствии с физикой:
-    /// момент `torque` в течение `duration` секунд даёт угловое ускорение
-    /// α = τ / I; скорость ограничивается `max_angular_speed` и гасится
-    /// демпфированием после снятия момента.
+    /// Вращает объект манипулятором: угловая скорость `angular_speed`
+    /// вокруг мировой оси `axis` удерживается постоянной в течение
+    /// `duration` секунд одинаково для любого товара (манипулятор
+    /// прикладывается извне, а не через инерцию тела), затем гасится
+    /// обычным демпфированием.
     ///
     /// С вероятностью [`MANIPULATE_DAMAGE_CHANCE`] (5 %) манипуляция
     /// повреждает штрих-код на случайную долю из диапазона
@@ -421,47 +431,60 @@ fn integrate<T: Tovar + Component<Mutability = Mutable>>(
         // Гравитация.
         tovar.body_mut().linear_velocity += Vec3::NEG_Y * GRAVITY * dt;
 
-        // Приложение крутящего момента активной манипуляции.
-        if let Some(mut manipulation) = tovar.body().active_manipulation.clone() {
-            let axis = manipulation.conditions.axis.normalize_or_zero();
-            let inertia = tovar.moment_of_inertia(axis).max(1e-6);
-            let alpha = manipulation.conditions.torque / inertia;
-            let max_speed = manipulation.conditions.max_angular_speed;
-
-            let body = tovar.body_mut();
-            body.angular_velocity += axis * alpha * dt;
-            if body.angular_velocity.length() > max_speed {
-                body.angular_velocity = body.angular_velocity.normalize() * max_speed;
-            }
-
-            manipulation.elapsed += dt;
-            body.active_manipulation = if manipulation.elapsed >= manipulation.conditions.duration
-            {
-                None
-            } else {
-                Some(manipulation)
-            };
-        }
-
-        // Вязкое демпфирование.
+        // Вязкое демпфирование. Применяется до манипуляции: пока она
+        // активна, apply_manipulation_torque ниже всё равно каждый кадр
+        // жёстко переустанавливает угловую скорость — если демпфировать
+        // после, оно бы гасило именно заданную манипулятором скорость,
+        // и вращение чуть отставало бы от duration.
         {
             let body = tovar.body_mut();
             body.linear_velocity *= (1.0 - LINEAR_DAMPING * dt).max(0.0);
             body.angular_velocity *= (1.0 - ANGULAR_DAMPING * dt).max(0.0);
         }
 
+        apply_manipulation_torque(&mut *tovar, dt);
+
         // Интеграция: ω и v — в мировых координатах.
         let body = tovar.body();
         if body.angular_velocity.length_squared() > 1e-10 {
-            transform.rotation =
-                (Quat::from_scaled_axis(body.angular_velocity * dt) * transform.rotation)
-                    .normalize();
+            transform.rotation = (Quat::from_scaled_axis(body.angular_velocity * dt)
+                * transform.rotation)
+                .normalize();
         }
         transform.translation += body.linear_velocity * dt;
 
         // Столкновение с полом.
         resolve_floor_collision(&mut *transform, &mut *tovar);
     }
+}
+
+/// Применяет активную манипуляцию (если она есть): угловая скорость
+/// удерживается равной `conditions.angular_speed` вокруг мировой оси
+/// `conditions.axis`, пока манипуляция не истекла.
+///
+/// Скорость задаётся напрямую, а не через момент и инерцию тела: манипулятор
+/// разворачивает товар как внешнее устройство, поэтому один и тот же вызов
+/// `manipulate` должен вращать любой товар одинаково быстро, независимо от
+/// его массы и формы. (Раньше угловая скорость набиралась через
+/// α = τ / [`Tovar::moment_of_inertia`] — и у лёгкого тонкого товара вроде
+/// конверта момент инерции на порядки меньше, чем у полноценной коробки, так
+/// что тот же момент раскручивал его до предельной скорости почти
+/// мгновенно, рывком, тогда как коробка — заметно медленнее.)
+pub(crate) fn apply_manipulation_torque<T: Tovar>(tovar: &mut T, dt: f32) {
+    let Some(mut manipulation) = tovar.body().active_manipulation.clone() else {
+        return;
+    };
+
+    let axis = manipulation.conditions.axis.normalize_or_zero();
+    let body = tovar.body_mut();
+    body.angular_velocity = axis * manipulation.conditions.angular_speed;
+
+    manipulation.elapsed += dt;
+    body.active_manipulation = if manipulation.elapsed >= manipulation.conditions.duration {
+        None
+    } else {
+        Some(manipulation)
+    };
 }
 
 /// Разрешение столкновения объекта с полом `y = FLOOR_Y`.
@@ -532,9 +555,8 @@ pub(crate) fn resolve_floor_collision<T: Tovar>(transform: &mut Transform, tovar
         // поэтому выравниваем её к NEG_Y, а не к Y (иначе объект
         // переворачивается на 180°).
         let world_normal = (transform.rotation * face_normal).normalize_or_zero();
-        transform.rotation = (Quat::from_rotation_arc(world_normal, Vec3::NEG_Y)
-            * transform.rotation)
-            .normalize();
+        transform.rotation =
+            (Quat::from_rotation_arc(world_normal, Vec3::NEG_Y) * transform.rotation).normalize();
 
         let (lowest_after, _) = heights(transform);
         transform.translation.y += FLOOR_Y - lowest_after;
@@ -653,9 +675,9 @@ mod tests {
             }
             let body = t.body();
             if body.angular_velocity.length_squared() > 1e-10 {
-                transform.rotation =
-                    (Quat::from_scaled_axis(body.angular_velocity * dt) * transform.rotation)
-                        .normalize();
+                transform.rotation = (Quat::from_scaled_axis(body.angular_velocity * dt)
+                    * transform.rotation)
+                    .normalize();
             }
             transform.translation += body.linear_velocity * dt;
 
@@ -701,9 +723,9 @@ mod tests {
             }
             let body = t.body();
             if body.angular_velocity.length_squared() > 1e-10 {
-                transform.rotation =
-                    (Quat::from_scaled_axis(body.angular_velocity * dt) * transform.rotation)
-                        .normalize();
+                transform.rotation = (Quat::from_scaled_axis(body.angular_velocity * dt)
+                    * transform.rotation)
+                    .normalize();
             }
             transform.translation += body.linear_velocity * dt;
             resolve_floor_collision(&mut transform, &mut t);
@@ -719,5 +741,64 @@ mod tests {
             "коробка не должна вращаться в состоянии покоя: {:?}",
             t.body().angular_velocity
         );
+    }
+
+    /// Регрессия: в demo.rs один и тот же вызов `manipulate` (клавиши R/T)
+    /// применяется и к полноценной коробке, и к конверту — тому же
+    /// параллелограмму, но с массой в 20 раз меньше и толщиной, стремящейся
+    /// к нулю. Раньше угловая скорость набиралась через α = τ / I, а момент
+    /// инерции конверта по любой оси на порядки меньше, чем у коробки —
+    /// то же самое манипулирование раскручивало конверт до предельной
+    /// скорости почти мгновенно (рывком), а коробку — заметно медленнее.
+    /// Манипулятор — внешнее устройство, поэтому угловая скорость должна
+    /// устанавливаться напрямую и быть одинаковой для обоих независимо от
+    /// массы и формы.
+    #[test]
+    fn manipulate_gives_same_angular_speed_regardless_of_mass() {
+        let mut korobka =
+            ParallelogramTovar::new(Vec2::new(1.4, 0.0), Vec2::new(0.5, 0.9), 0.6, 2.0);
+        let mut konvert =
+            ParallelogramTovar::new(Vec2::new(1.4, 0.0), Vec2::new(0.5, 0.9), 1e-3, 0.1);
+        assert!(konvert.mass() < korobka.mass() / 10.0);
+
+        let conditions = || ManipulateConditions {
+            axis: Vec3::X,
+            angular_speed: 4.0,
+            duration: 1.0,
+        };
+        korobka.manipulate(conditions());
+        konvert.manipulate(conditions());
+
+        let dt = 1.0 / 60.0;
+        apply_manipulation_torque(&mut korobka, dt);
+        apply_manipulation_torque(&mut konvert, dt);
+
+        let korobka_speed = korobka.body().angular_velocity;
+        let konvert_speed = konvert.body().angular_velocity;
+        assert!(
+            (korobka_speed - konvert_speed).length() < 1e-5,
+            "коробка {korobka_speed:?} и конверт {konvert_speed:?} должны вращаться одинаково"
+        );
+        assert!(
+            (korobka_speed.length() - 4.0).abs() < 1e-5,
+            "{korobka_speed:?}"
+        );
+    }
+
+    #[test]
+    fn manipulation_ends_after_duration() {
+        let mut t = ParallelogramTovar::new(Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0), 0.5, 2.0);
+        t.manipulate(ManipulateConditions {
+            axis: Vec3::Y,
+            angular_speed: 4.0,
+            duration: 0.1,
+        });
+
+        apply_manipulation_torque(&mut t, 0.05);
+        assert!(t.body().active_manipulation.is_some());
+        assert!((t.body().angular_velocity.length() - 4.0).abs() < 1e-5);
+
+        apply_manipulation_torque(&mut t, 0.06);
+        assert!(t.body().active_manipulation.is_none());
     }
 }

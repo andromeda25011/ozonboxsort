@@ -3,8 +3,8 @@
 //! и сталкиваются с полом по импульсной формуле твёрдого тела.
 //!
 //! Управление:
-//!   R — manipulate: вращение вокруг мировой оси Y (момент 4 Н·м, 1.5 с)
-//!   T — manipulate: вращение вокруг мировой оси X (момент 3 Н·м, 1.0 с)
+//!   R — manipulate: вращение вокруг мировой оси Y (4 рад/с, 1.5 с)
+//!   T — manipulate: вращение вокруг мировой оси X (4 рад/с, 1.0 с)
 //!   N — noise: толчок в случайную горизонтальную сторону (импульс 3 Н·с)
 //!   S — scan: попытка считать штрих-код (код должен быть наверху)
 //!   Пробел — остановить движение
@@ -151,20 +151,18 @@ fn keyboard_control<T: Tovar + Component<Mutability = Mutable>>(
         if keys.just_pressed(KeyCode::KeyR) {
             tovar.manipulate(ManipulateConditions {
                 axis: Vec3::Y,
-                torque: 4.0,
+                angular_speed: 4.0,
                 duration: 1.5,
-                max_angular_speed: 6.0,
             });
-            info!("manipulate: ось Y, момент 4 Н·м, 1.5 с");
+            info!("manipulate: ось Y, угловая скорость 4 рад/с, 1.5 с");
         }
         if keys.just_pressed(KeyCode::KeyT) {
             tovar.manipulate(ManipulateConditions {
                 axis: Vec3::X,
-                torque: 3.0,
+                angular_speed: 4.0,
                 duration: 1.0,
-                max_angular_speed: 5.0,
             });
-            info!("manipulate: ось X, момент 3 Н·м, 1.0 с");
+            info!("manipulate: ось X, угловая скорость 4 рад/с, 1.0 с");
         }
         if keys.just_pressed(KeyCode::KeyN) {
             // Псевдослучайное горизонтальное направление из времени.
