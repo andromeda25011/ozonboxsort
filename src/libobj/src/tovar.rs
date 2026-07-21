@@ -31,7 +31,7 @@ pub struct Face {
     /// `true` — грань лишь один сегмент многогранной аппроксимации
     /// изогнутой поверхности (боковина цилиндра), а не настоящая плоская
     /// грань объекта. Такие грани не должны считаться опорной плоскостью
-    /// в [`Tovar::resting_face`]: цилиндр, лежащий на боку, физически
+    /// в [`Tovar::support_points`]: цилиндр, лежащий на боку, физически
     /// касается пола линией по образующей (см. аналитический
     /// [`Tovar::support`] у [`crate::cylinder::CylinderTovar`]), а не
     /// одним из дискретных сегментов, которые лишь приближают его форму
@@ -74,32 +74,39 @@ pub const RESTITUTION: f32 = 0.3;
 /// иначе покоящиеся объекты бесконечно мелко подпрыгивают.
 const RESTING_SPEED: f32 = 0.5;
 
-/// Допуск по проникновению вершины под пол, при котором грань опоры
-/// (см. [`Tovar::resting_face`]) считается плоско лежащей: если все её
-/// вершины не глубже этого порога под полом, объект уже покоится этой
-/// гранью, и вместо импульса с плечом применяется выравнивание
-/// (см. [`resolve_floor_collision`]).
+/// Допуск по глубине для [`Tovar::support_points`] и [`resolve_floor_collision`]:
+/// точки манифолда контакта, лежащие не глубже этого порога от самой
+/// глубокой точки, считаются реально касающимися пола на этом кадре.
 const FLAT_REST_EPSILON: f32 = 0.02;
 
-/// Минимальный косинус угла между нормалью грани опоры и направлением
-/// «вниз», при котором грань вообще может считаться плоско лежащей на
-/// полу (см. [`resolve_floor_collision`]). Без этой проверки
-/// [`Tovar::resting_face`] у почти вертикальной боковой грани, которую
-/// малый наклон тела сделал случайно почти горизонтальной по высоте
-/// вершин, распознавалась бы как опорная — выравнивание доворачивало бы
-/// тело на ~90° к этой грани, тело садилось на противоположную боковую
-/// грань, та на следующем кадре сама проходила бы эту же (ошибочную)
-/// проверку — и так до бесконечности, что выглядит как быстрое вращение.
+/// Минимальный косинус угла между нормалью грани и направлением «вниз»,
+/// при котором грань вообще может считаться плоско лежащей на полу (см.
+/// [`Tovar::support_points`]). Без этой проверки у почти вертикальной
+/// боковой грани, которую малый наклон тела сделал случайно почти
+/// горизонтальной по высоте вершин, — например, торец одиночного
+/// цилиндра, лежащего на боку, — вершины ошибочно считались бы манифолдом
+/// контакта, хотя сама грань пол не касается.
 const FLAT_REST_MIN_COS: f32 = 0.966; // ~15°
 
-/// Допуск по `normal.dot(dir)` для [`Tovar::resting_face`]: грани, чья
+/// Допуск по `normal.dot(dir)` для [`Tovar::support_points`]: грани, чья
 /// нормаль отличается от самой выровненной вниз не более чем на этот
-/// допуск, считаются равноправными кандидатами на опорную грань — среди
-/// них дальше выбирается самая глубокая. Нужен, потому что нормали граней
-/// точных примитивов (кубоид, цилиндр) совпадают или различаются на
-/// пренебрежимо малую погрешность чисел с плавающей точкой, а не почти
-/// совпадают — строгое равенство было бы хрупким.
+/// допуск, считаются равноправными кандидатами на манифолд контакта.
+/// Нужен, потому что нормали граней точных примитивов (кубоид, цилиндр)
+/// совпадают или различаются на пренебрежимо малую погрешность чисел с
+/// плавающей точкой, а не почти совпадают — строгое равенство было бы
+/// хрупким.
 const RESTING_FACE_NORMAL_EPSILON: f32 = 1e-4;
+
+/// Число проходов последовательного импульса по манифолду контакта за
+/// кадр (см. [`resolve_floor_collision`]). Один проход по нескольким
+/// точкам не сходится: импульс, гасящий нормальную скорость в одной
+/// точке, создаёт угловую скорость, которая снова даёт ненулевую
+/// нормальную скорость в остальных точках — тело раскачивается вместо
+/// того чтобы успокоиться. Несколько проходов (Gauss-Seidel) — стандартное
+/// решение в impulse-based физике: с каждым проходом остаточное нарушение
+/// уменьшается на порядок, и через MANIFOLD_ITERATIONS итераций скорость
+/// во всех точках манифолда сходится к нулевой нормальной составляющей.
+const MANIFOLD_ITERATIONS: usize = 8;
 
 /// Число полос в отрисовке штрих-кода (см. [`Barcode::bar_widths`]).
 pub const BARCODE_BARS: usize = 9;
@@ -358,75 +365,83 @@ pub trait Tovar {
         best
     }
 
-    /// Грань, которой объект опирается на пол в направлении `dir`
-    /// (локальные координаты «вниз»): среди граней, чья нормаль наиболее
-    /// совпадает с `dir` (`normal.dot(dir)` максимален, с допуском
-    /// [`RESTING_FACE_NORMAL_EPSILON`] на числовую погрешность) — та, что
-    /// глубже всех в направлении `dir` (`center().dot(dir)` максимален).
-    /// При падении на угол/ребро эта грань лишь приблизительна, но при
-    /// истинном плоском покое (объект уже лежит) она даёт точную опорную
-    /// плоскость — в отличие от [`Self::support`], которая называет только
-    /// одну вершину и не различает «лежит плашмя» от «стоит на углу».
+    /// Все точки контакта объекта с полом в направлении `dir` (локальные
+    /// координаты «вниз») — манифолд, а не одна экстраполированная грань.
     ///
-    /// (Раньше здесь ошибочно максимизировался `-normal.dot(dir)`, то есть
-    /// выбиралась грань, чья нормаль смотрит вверх, противоположную
-    /// настоящей опорной — например, для коробки, честно лежащей на грани
-    /// «front» normal(+Z), выбиралась противоположная «back». Дальше в
-    /// [`resolve_floor_collision`] выравнивание доворачивало объект по
-    /// этой неверной грани, переворачивая его почти на 180° за кадр; на
-    /// следующем кадре по той же ошибочной логике выбиралась уже другая
-    /// грань — устойчивый цикл, который выглядит как быстрое вращение.)
+    /// Реализация по умолчанию годится для простых многогранных тел
+    /// (параллелограмм): среди граней, чья нормаль наиболее совпадает с
+    /// `dir` (`normal.dot(dir)` максимален, с допуском
+    /// [`RESTING_FACE_NORMAL_EPSILON`] на числовую погрешность), берутся
+    /// все вершины всех таких граней. Для честно лежащей плашмя коробки
+    /// это даёт все 4 угла нижней грани сразу — именно ими она касается
+    /// пола одновременно, а не одной вершиной, как [`Self::support`].
     ///
-    /// Одной нормали недостаточно для составных тел: у лампы (основание +
-    /// стойка + плафон, поставленные друг на друга по Y) низ основания,
-    /// низ стойки-цилиндра и низ плафона — три РАЗНЫЕ грани с одной и той
-    /// же нормалью `NEG_Y`, на разной высоте. Взятие первой попавшейся
-    /// (или произвольной при равенстве — раньше здесь был просто
-    /// `max_by` по одной нормали) могло выбрать, например, низ плафона —
-    /// физически верхнюю, не касающуюся пола грань. Опорное выравнивание в
-    /// [`resolve_floor_collision`] после этого поднимало тело так, чтобы
-    /// эта высокая грань легла на пол, а настоящее основание проваливалось
-    /// далеко под пол. Учёт глубины грани (`center().dot(dir)`) среди
-    /// совпадающих по нормали кандидатов отличает такие грани друг от
-    /// друга и выбирает действительно нижнюю.
+    /// Составные тела с несколькими независимыми опорами — переопределяют:
+    /// у стола 4 ножки касаются пола одновременно, у лампы — основание и
+    /// плафон разного сечения тоже могут касаться одновременно, лёжа на
+    /// боку. Раньше вместо манифолда была `resting_face`, выбирающая ОДНУ
+    /// грань и жёстко выравнивающая по ней всё тело — это давало три
+    /// разных бага:
+    /// - стол/лампа переставали поворачиваться манипулятором: как только
+    ///   тело оказывалось в «плоском покое» на одной грани (например,
+    ///   одна нога стола или основание лампы), `resolve_floor_collision`
+    ///   каждый кадр довыравнивала нормаль именно этой грани обратно к
+    ///   `NEG_Y`, откатывая любой поворот, который манипулятор успевал
+    ///   придать за кадр;
+    /// - у лампы «меньшее основание» (плафон, сечение меньше основания)
+    ///   при выравнивании по грани основания повисало в воздухе:
+    ///   выравнивание по одной грани не могло учесть, что вторая опора
+    ///   (плафон) находится на другой высоте из-за разного сечения.
     ///
-    /// Раньше манифолд контакта строился по эпсилону между глубинами
-    /// вершин вдоль `dir` — но при малейшем наклоне (даже доли градуса от
-    /// микро-вращения на предыдущем кадре) разница глубин у вершин плоской
-    /// грани легко превышает такой эпсилон, манифолд схлопывается обратно
-    /// к одной вершине, и дрожание возвращается. Выбор по нормали грани
-    /// от наклона не зависит.
+    /// Импульсное разрешение контакта в [`resolve_floor_collision`] теперь
+    /// проходит по каждой точке манифолда последовательно — это то же
+    /// самое, что происходит в классических impulse-based движках с
+    /// несколькими точками контакта: несколько итераций за кадр вместо
+    /// одной привилегированной грани.
     ///
-    /// Грани с [`Face::curved_approximation`] исключаются из рассмотрения:
-    /// это лишь сегменты многогранной аппроксимации изогнутой боковой
-    /// поверхности (цилиндр), не настоящие плоские грани объекта. Цилиндр
-    /// (сам по себе или как часть составного тела вроде стойки лампы),
-    /// упавший на бок, при определённом угле поворота выставляет один из
-    /// таких сегментов почти перпендикулярно `dir` — без этого исключения
-    /// он ошибочно распознавался бы как опорная плоскость, и объект
-    /// «прилипал» бы к текущему сегменту: выравнивание в
-    /// [`resolve_floor_collision`] каждый кадр подгоняло бы поворот назад
-    /// к этому сегменту, отменяя любое вращение (в том числе от
-    /// манипулятора) и не давая телу докатиться до соседнего сегмента —
-    /// видимая невозможность перевернуться, а из-за грубости
-    /// многогранника — ещё и проваливание под пол на неверную глубину.
-    fn resting_face(&self, dir: Vec3) -> &Face {
+    /// Точки с координатами, аппроксимирующими изогнутую поверхность
+    /// (боковина цилиндра, [`Face::curved_approximation`]), в манифолд не
+    /// входят: цилиндр на боку касается пола линией по образующей, и одной
+    /// аналитической точки для этого достаточно ([`Self::support`]); учёт
+    /// граней-сегментов аппроксимации приводил бы к тем же проблемам, что
+    /// решил переход от одной грани к манифолду — только на уровне
+    /// дискретизации кривизны.
+    ///
+    /// Если ни одна плоская грань не смотрит вниз хотя бы примерно
+    /// ([`FLAT_REST_MIN_COS`]) — например, одиночный цилиндр лежит на боку,
+    /// и обе его плоские грани (торцы) в этот момент вертикальны, —
+    /// манифолд из одной грани был бы физически неверным (грань «с ребра»,
+    /// не то, чем объект касается пола). В этом случае возвращается
+    /// единственная аналитическая точка опоры ([`Self::support`]) — тот же
+    /// точечный контакт, что и раньше для некасающихся плашмя тел.
+    ///
+    /// Среди вершин граней, прошедших проверку по нормали, дальше остаются
+    /// только те, что близки к самой глубокой (в пределах
+    /// [`FLAT_REST_EPSILON`]) — иначе, например, у стола низ столешницы
+    /// имеет ту же нормаль `NEG_Y`, что и торцы ножек, но находится
+    /// заметно выше их и не должен считаться точкой контакта.
+    fn support_points(&self, dir: Vec3) -> Vec<Vec3> {
         let flat_faces = self.faces().iter().filter(|f| !f.curved_approximation);
         let best_normal_alignment = flat_faces
             .clone()
             .map(|f| f.normal.dot(dir))
             .fold(f32::MIN, f32::max);
-        flat_faces
+        if best_normal_alignment < FLAT_REST_MIN_COS {
+            return vec![self.support(dir)];
+        }
+        let candidates: Vec<Vec3> = flat_faces
             .filter(|f| best_normal_alignment - f.normal.dot(dir) <= RESTING_FACE_NORMAL_EPSILON)
-            .max_by(|a, b| {
-                a.center()
-                    .dot(dir)
-                    .partial_cmp(&b.center().dot(dir))
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
-            .expect(
-                "у товара должна быть хотя бы одна плоская (не аппроксимирующая кривизну) грань",
-            )
+            .flat_map(|f| f.vertices)
+            .collect();
+        let deepest = candidates
+            .iter()
+            .copied()
+            .map(|v| v.dot(dir))
+            .fold(f32::MIN, f32::max);
+        candidates
+            .into_iter()
+            .filter(|v| deepest - v.dot(dir) <= FLAT_REST_EPSILON)
+            .collect()
     }
 
     fn body(&self) -> &RigidBody;
@@ -547,7 +562,8 @@ fn integrate<T: Tovar + Component<Mutability = Mutable>>(
 
 /// Применяет активную манипуляцию (если она есть): угловая скорость
 /// удерживается равной `conditions.angular_speed` вокруг мировой оси
-/// `conditions.axis`, пока манипуляция не истекла.
+/// `conditions.axis`, пока манипуляция не истекла, и жёстко обнуляется
+/// в момент истечения.
 ///
 /// Скорость задаётся напрямую, а не через момент и инерцию тела: манипулятор
 /// разворачивает товар как внешнее устройство, поэтому один и тот же вызов
@@ -557,144 +573,182 @@ fn integrate<T: Tovar + Component<Mutability = Mutable>>(
 /// конверта момент инерции на порядки меньше, чем у полноценной коробки, так
 /// что тот же момент раскручивал его до предельной скорости почти
 /// мгновенно, рывком, тогда как коробка — заметно медленнее.)
+///
+/// Жёсткий стоп по истечении манипуляции нужен потому, что не любое тело
+/// теряет вращение через контакт с полом: цилиндр, лежащий на боку, при
+/// вращении вокруг своей оси симметрии не меняет высоту точки контакта —
+/// импульсная формула в [`resolve_floor_collision`] почти не получает
+/// нормальной составляющей скорости и не гасит такое вращение. Раньше
+/// после окончания манипуляции скорость оставалась как есть и гасла лишь
+/// экспоненциально демпфированием (несколько секунд), поэтому цилиндр
+/// продолжал крутиться и медленно затухал вместо мгновенной остановки.
 pub(crate) fn apply_manipulation_torque<T: Tovar>(tovar: &mut T, dt: f32) {
     let Some(mut manipulation) = tovar.body().active_manipulation.clone() else {
         return;
     };
 
     let axis = manipulation.conditions.axis.normalize_or_zero();
-    let body = tovar.body_mut();
-    body.angular_velocity = axis * manipulation.conditions.angular_speed;
-
     manipulation.elapsed += dt;
-    body.active_manipulation = if manipulation.elapsed >= manipulation.conditions.duration {
-        None
+    let finished = manipulation.elapsed >= manipulation.conditions.duration;
+
+    let body = tovar.body_mut();
+    body.angular_velocity = if finished {
+        Vec3::ZERO
     } else {
-        Some(manipulation)
+        axis * manipulation.conditions.angular_speed
     };
+    body.active_manipulation = if finished { None } else { Some(manipulation) };
 }
 
 /// Разрешение столкновения объекта с полом `y = FLOOR_Y`.
 ///
-/// Точка контакта — опорная точка тела в направлении «вниз» (в локальных
-/// координатах — `R⁻¹·(−Y)`). Если она ниже пола, дальнейшая обработка
-/// зависит от того, покоится ли объект уже плоской гранью
-/// ([`Tovar::resting_face`]) или касается пола одной точкой (угол, ребро,
-/// ещё катится/падает):
+/// Опорная точка (для проверки проникновения и выталкивания) — самая
+/// глубокая точка манифолда [`Tovar::support_points`] в направлении «вниз»
+/// (в локальных координатах — `R⁻¹·(−Y)`). Если она не ниже пола —
+/// столкновения нет.
 ///
-/// - **Плоский покой** (нормаль опорной грани направлена по существу вниз —
-///   косинус угла с `dir` не меньше [`FLAT_REST_MIN_COS`] — и все вершины
-///   этой грани не глубже [`FLAT_REST_EPSILON`] под полом): вместо импульса
-///   с плечом от одной вершины — выравнивание. Раньше выталкивание сдвигало
-///   весь объект по Y на основании одной точки, но не убирало наклон:
-///   остальные вершины грани при этом уходили под пол ещё глубже, на
-///   следующем кадре опорной становилась уже другая вершина, её
-///   выталкивало — и так по кругу (видимое перекатывание с угла на угол).
-///   Здесь вместо этого нормаль опорной грани довыравнивается точно до
-///   мировой `−Y` (грань смотрит вниз, на пол), объект целиком поднимается
-///   по этой грани, а угловая скорость и вертикальная составляющая
-///   линейной — гасятся: и то, и другое — источник наклона, а не то, что
-///   нужно сохранить у объекта, который уже лежит. Проверка косинуса не
-///   даёт принять за опорную боковую грань, которая лишь случайно (из-за
-///   малого наклона тела) прошла бы проверку по высоте вершин — иначе
-///   выравнивание разворачивало бы тело на ~90° к ней каждый кадр, и оно
-///   металось бы между двумя боковыми гранями (см. [`FLAT_REST_MIN_COS`]).
-/// - **Точечный контакт** (объект стоит на углу/ребре или падает не
-///   плашмя): обычная импульсная формула твёрдого тела с плечом от точки
-///   опоры —
+/// Дальше разрешение идёт по каждой точке манифолда, находящейся не
+/// глубже [`FLAT_REST_EPSILON`] от самой глубокой (то есть реально
+/// участвующей в контакте на этом кадре), последовательным импульсом —
+/// как в классических impulse-based движках с несколькими точками
+/// контакта: одна и та же формула
 ///
-///   ```text
-///   j = −(1 + e)·(v_p·n) / (1/m + n·(((r×n)/I)×r))
-///   ```
+/// ```text
+/// j = −(1 + e)·(v_p·n) / (1/m + n·(((r×n)/I)×r))
+/// ```
 ///
-///   Именно так объект переворачивается с угла на грань при падении.
+/// применяется к каждой точке по очереди, и результат (изменение
+/// `linear_velocity`/`angular_velocity`) учитывается при расчёте
+/// следующей точки в том же кадре. Для одной точки (обычный точечный
+/// контакт — угол, ребро, цилиндр на боку) манифолд состоит из одного
+/// элемента, и это ровно старая формула без изменений.
+///
+/// (Раньше вместо манифолда была `resting_face`, выбиравшая ОДНУ грань:
+/// нормаль выравнивалась точно к `−Y`, а угловая скорость обнулялась
+/// целиком. Для тел с несколькими независимыми опорами разного размера
+/// (стол на 4 ножках, лампа с основанием и плафоном разного сечения) это
+/// было физически неверно — выравнивание по одной опоре либо проваливало
+/// остальные под пол, либо оставляло их висеть в воздухе, а обнуление
+/// угловой скорости каждый кадр перебивало любой поворот от манипулятора,
+/// не давая телу довернуться дальше текущего положения.)
+///
+/// Пока манипуляция активна ([`RigidBody::active_manipulation`]),
+/// гашение угловой скорости через контакт с полом полностью
+/// отключается — остаётся только выталкивание из-под пола по глубине и
+/// остановка падения (`linear_velocity.y` не даём уйти в минус). Манипулятор
+/// — внешнее устройство; ему не имеет смысла соревноваться с гравитационной
+/// стабилизацией за одно и то же поле `angular_velocity` в одном кадре, а
+/// раньше как раз это и происходило: манипулятор выставлял скорость,
+/// гашение немедленно её частично или полностью стирало, и тело не могло
+/// провернуться дальше положения, в котором уже доставало до плоской опоры.
+/// Линейную скорость падения гасить всё равно нужно: если оставить её
+/// расти без ограничения все кадры манипуляции (гравитация продолжает
+/// работать, а обычная стабилизация выключена), то в момент, когда
+/// манипуляция закончится и импульсная формула снова начнёт действовать,
+/// накопленный запас `linear_velocity.y` даёт непропорционально сильный
+/// удар — резкий скачок угловой скорости на первом же кадре после
+/// manipulate вместо ожидаемого покоя.
 pub(crate) fn resolve_floor_collision<T: Tovar>(transform: &mut Transform, tovar: &mut T) {
     let local_down = (transform.rotation.inverse() * Vec3::NEG_Y).normalize_or_zero();
-    let contact_local = tovar.support(local_down);
-    let contact = transform.transform_point(contact_local);
-    if contact.y >= FLOOR_Y {
+    let manifold = tovar.support_points(local_down);
+    let deepest_local = manifold
+        .iter()
+        .copied()
+        .max_by(|a, b| a.dot(local_down).partial_cmp(&b.dot(local_down)).unwrap())
+        .expect("манифолд контакта не может быть пустым");
+    let deepest_y = transform.transform_point(deepest_local).y;
+    if deepest_y >= FLOOR_Y {
         return;
     }
 
-    let resting_face = tovar.resting_face(local_down);
-    let face_vertices = resting_face.vertices;
-    let face_normal = resting_face.normal;
+    transform.translation.y += FLOOR_Y - deepest_y;
 
-    let heights = |t: &Transform| {
-        face_vertices
-            .iter()
-            .map(|&v| t.transform_point(v).y)
-            .fold((f32::MAX, f32::MIN), |(lo, hi), y| (lo.min(y), hi.max(y)))
-    };
-    let (lowest, highest) = heights(transform);
-    // Плоский покой — не «неглубоко под полом», а «все вершины грани на
-    // одной высоте», то есть грань параллельна полу независимо от того,
-    // насколько глубоко она в него ушла за этот шаг интеграции. Но этого
-    // недостаточно: у почти вертикальной боковой грани при малом наклоне
-    // тела высоты вершин тоже почти совпадают (грань видна «с ребра»), хотя
-    // сама грань пол не касается. Поэтому дополнительно требуем, чтобы
-    // нормаль грани была направлена по существу вниз.
-    let is_flat_face = face_normal.dot(local_down) >= FLAT_REST_MIN_COS;
-    if is_flat_face && highest - lowest <= FLAT_REST_EPSILON {
-        // Выравниваем грань точно по полу вместо одноточечного
-        // выталкивания, которое оставляло бы наклон. Нормаль опорной
-        // грани — внешняя, то есть направлена от объекта к полу вниз,
-        // поэтому выравниваем её к NEG_Y, а не к Y (иначе объект
-        // переворачивается на 180°).
-        let world_normal = (transform.rotation * face_normal).normalize_or_zero();
-        transform.rotation =
-            (Quat::from_rotation_arc(world_normal, Vec3::NEG_Y) * transform.rotation).normalize();
-
-        let (lowest_after, _) = heights(transform);
-        transform.translation.y += FLOOR_Y - lowest_after;
-
-        let body = tovar.body_mut();
-        body.angular_velocity = Vec3::ZERO;
-        body.linear_velocity.y = body.linear_velocity.y.max(0.0);
+    if tovar.body().active_manipulation.is_some() {
+        // Манипулятор ведёт вращение сам — угловую скорость не гасим и не
+        // выравниваем её. Но линейную скорость падения всё равно нужно
+        // остановить: иначе за время манипуляции (несколько кадров без
+        // гашения) гравитация копит в `linear_velocity.y` большую
+        // скорость, и как только манипуляция закончится и разрешение
+        // контакта снова начнёт работать по обычной импульсной формуле,
+        // этот накопленный запас даёт непропорционально сильный удар —
+        // резкий скачок угловой скорости на первом же кадре после
+        // manipulate вместо ожидаемого покоя.
+        tovar.body_mut().linear_velocity.y = tovar.body().linear_velocity.y.max(0.0);
         return;
     }
 
-    // Точечный контакт: выталкивание по одной опорной точке и импульс
-    // твёрдого тела с плечом от неё — объект ещё не лежит плашмя.
-    transform.translation.y += FLOOR_Y - contact.y;
+    let deepest_alignment = deepest_local.dot(local_down);
+    let contact_points: Vec<Vec3> = manifold
+        .into_iter()
+        .filter(|p| deepest_alignment - p.dot(local_down) <= FLAT_REST_EPSILON)
+        .collect();
 
-    let r = transform.rotation * contact_local;
     let normal = Vec3::Y;
-    let v_contact = {
-        let body = tovar.body();
-        body.linear_velocity + body.angular_velocity.cross(r)
-    };
-    let normal_speed = v_contact.dot(normal);
-    if normal_speed >= 0.0 {
-        return; // точки контакта уже расходятся
+    // Несколько проходов по манифолду (Gauss-Seidel) — см. MANIFOLD_ITERATIONS:
+    // один проход по нескольким точкам не сходится, каждая точка гасит свою
+    // нормальную скорость, но создаёт угловую, которая нарушает уже
+    // погашенные точки.
+    for _ in 0..MANIFOLD_ITERATIONS {
+        for &contact_local in &contact_points {
+            let r = transform.rotation * contact_local;
+            let v_contact = {
+                let body = tovar.body();
+                body.linear_velocity + body.angular_velocity.cross(r)
+            };
+            let normal_speed = v_contact.dot(normal);
+            if normal_speed >= 0.0 {
+                continue; // эта точка контакта уже расходится
+            }
+
+            // Медленное сближение гасим полностью (объект «ложится» на пол).
+            let e = if -normal_speed < RESTING_SPEED {
+                0.0
+            } else {
+                RESTITUTION
+            };
+
+            let rxn = r.cross(normal);
+            let (angular_term, inertia) = if rxn.length_squared() > 1e-10 {
+                let inertia = tovar.moment_of_inertia(rxn.normalize());
+                (((rxn / inertia).cross(r)).dot(normal), inertia)
+            } else {
+                (0.0, 1.0)
+            };
+            let j = -(1.0 + e) * normal_speed / (1.0 / tovar.mass() + angular_term);
+            let impulse = normal * j;
+
+            let mass = tovar.mass();
+            let angular_delta = if rxn.length_squared() > 1e-10 {
+                r.cross(impulse) / inertia
+            } else {
+                Vec3::ZERO
+            };
+            let body = tovar.body_mut();
+            body.linear_velocity += impulse / mass;
+            body.angular_velocity += angular_delta;
+        }
     }
 
-    // Медленное сближение гасим полностью (объект «ложится» на пол).
-    let e = if -normal_speed < RESTING_SPEED {
-        0.0
-    } else {
-        RESTITUTION
-    };
-
-    let rxn = r.cross(normal);
-    let (angular_term, inertia) = if rxn.length_squared() > 1e-10 {
-        let inertia = tovar.moment_of_inertia(rxn.normalize());
-        (((rxn / inertia).cross(r)).dot(normal), inertia)
-    } else {
-        (0.0, 1.0)
-    };
-    let j = -(1.0 + e) * normal_speed / (1.0 / tovar.mass() + angular_term);
-    let impulse = normal * j;
-
-    let mass = tovar.mass();
-    let angular_delta = if rxn.length_squared() > 1e-10 {
-        r.cross(impulse) / inertia
-    } else {
-        Vec3::ZERO
-    };
-    let body = tovar.body_mut();
-    body.linear_velocity += impulse / mass;
-    body.angular_velocity += angular_delta;
+    // Секвенциальный (Gauss-Seidel) импульс по нескольким точкам одного
+    // твёрдого тела численно не сходится точно к нулевой нормальной
+    // скорости в каждой точке одновременно — после MANIFOLD_ITERATIONS
+    // проходов обычно остаётся небольшая систематическая невязка
+    // (линейная и угловая скорость малы, но не нулевые), которая иначе
+    // копится кадр за кадром и медленно «поднимает» лежащее тело. Для
+    // настоящего плоского покоя (манифолд из ≥3 некомпланарных по факту
+    // точек — то есть тело действительно лежит гранью/несколькими
+    // опорами, а не одной точкой) остаточная скорость ниже RESTING_SPEED
+    // обнуляется явно: на этом масштабе она уже не физический сигнал, а
+    // погрешность накопления импульсов.
+    if contact_points.len() >= 3 {
+        let body = tovar.body_mut();
+        if body.linear_velocity.y.abs() < RESTING_SPEED {
+            body.linear_velocity.y = 0.0;
+        }
+        if body.angular_velocity.length() < RESTING_SPEED {
+            body.angular_velocity = Vec3::ZERO;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -782,14 +836,28 @@ mod tests {
     }
 
     #[test]
-    fn resting_face_points_toward_floor_not_away() {
+    fn support_points_manifold_matches_floor_face_not_opposite() {
         // Коробка честно лежит плашмя на грани "front" (нормаль +Z в
         // локальных координатах, повёрнута так, что смотрит вниз).
+        // Манифолд контакта должен состоять из всех 4 вершин этой грани,
+        // а не грани "back" на противоположной стороне.
         let t = ParallelogramTovar::new(Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0), 0.5, 2.0);
         let rotation = Quat::from_rotation_arc(Vec3::Z, Vec3::NEG_Y);
         let local_down = (rotation.inverse() * Vec3::NEG_Y).normalize_or_zero();
-        let face = t.resting_face(local_down);
-        assert_eq!(face.name, "front", "выбрана не та грань: {}", face.name);
+        let manifold = t.support_points(local_down);
+        assert_eq!(manifold.len(), 4, "{manifold:?}");
+
+        let front_face = t
+            .faces()
+            .iter()
+            .find(|f| f.name == "front")
+            .expect("front face exists");
+        for v in &manifold {
+            assert!(
+                front_face.vertices.iter().any(|fv| fv.distance(*v) < 1e-5),
+                "точка манифолда {v:?} не принадлежит грани front"
+            );
+        }
     }
 
     #[test]
@@ -940,12 +1008,10 @@ mod tests {
     /// Регрессия: составное тело лампы (основание + стойка-цилиндр +
     /// плафон, поставленные друг на друга по Y) при падении прямо вниз,
     /// без наклона, даёт нормали `NEG_Y` сразу у трёх граней на разных
-    /// высотах — низ основания, низ стойки, низ плафона. Раньше
-    /// `resting_face` выбирала между ними только по нормали и на равенстве
-    /// брала произвольную (фактически — последнюю добавленную, то есть
-    /// плафон), а не самую нижнюю. Выравнивание в `resolve_floor_collision`
-    /// после этого поднимало тело так, чтобы низ плафона лёг на пол, а
-    /// настоящее основание проваливалось глубоко под пол.
+    /// высотах — низ основания, низ стойки, низ плафона. Манифолд контакта
+    /// должен состоять из вершин основания (самой глубокой опоры), а не
+    /// включать низ плафона — иначе выравнивание/выталкивание по нему
+    /// проваливало бы настоящее основание глубоко под пол.
     #[test]
     fn lamp_settles_on_base_not_shade() {
         use crate::lamp::LampTovar;
@@ -954,7 +1020,19 @@ mod tests {
         lamp.body_mut().linear_velocity = Vec3::new(0.0, -3.0, 0.0);
 
         let local_down = transform.rotation.inverse() * Vec3::NEG_Y;
-        assert_eq!(lamp.resting_face(local_down).name, "base");
+        let manifold = lamp.support_points(local_down);
+        assert!(!manifold.is_empty());
+        let base_face = lamp
+            .faces()
+            .iter()
+            .find(|f| f.name == "base" && f.normal.dot(local_down) > 0.9)
+            .expect("нижняя грань основания существует");
+        for v in &manifold {
+            assert!(
+                base_face.vertices.iter().any(|fv| fv.distance(*v) < 1e-4),
+                "точка манифолда {v:?} не принадлежит нижней грани основания"
+            );
+        }
 
         resolve_floor_collision(&mut transform, &mut lamp);
 
@@ -969,7 +1047,8 @@ mod tests {
 
     /// Тот же класс бага для стола: низ столешницы и низ каждой из четырёх
     /// ножек-цилиндров — тоже разные грани с нормалью `NEG_Y` на разных
-    /// высотах; опорной должна быть грань ножки, а не столешницы.
+    /// высотах; манифолд контакта должен состоять из точек всех 4 ножек,
+    /// а не включать столешницу.
     #[test]
     fn table_settles_on_legs_not_tabletop() {
         use crate::table::TableTovar;
@@ -978,7 +1057,24 @@ mod tests {
         table.body_mut().linear_velocity = Vec3::new(0.0, -3.0, 0.0);
 
         let local_down = transform.rotation.inverse() * Vec3::NEG_Y;
-        assert_eq!(table.resting_face(local_down).name, "leg");
+        let manifold = table.support_points(local_down);
+        // 4 ножки — цилиндры, торец каждой аппроксимирован вписанным
+        // квадратом (4 вершины) => манифолд из 4×4=16 точек, все на ножках.
+        assert!(!manifold.is_empty());
+        let leg_faces: Vec<_> = table
+            .faces()
+            .iter()
+            .filter(|f| f.name == "leg" && f.normal.dot(local_down) > 0.9)
+            .collect();
+        assert_eq!(leg_faces.len(), 4, "все 4 нижних торца ножек");
+        for v in &manifold {
+            assert!(
+                leg_faces
+                    .iter()
+                    .any(|f| f.vertices.iter().any(|fv| fv.distance(*v) < 1e-4)),
+                "точка манифолда {v:?} не принадлежит нижнему торцу ножки"
+            );
+        }
 
         resolve_floor_collision(&mut transform, &mut table);
 
@@ -1055,6 +1151,278 @@ mod tests {
         assert!(
             rotated_x.dot(Vec3::X) < 0.9,
             "лампа не провернулась манипулятором: rotated_x={rotated_x:?}"
+        );
+    }
+
+    /// Регрессия: стол, стоящий нормально на 4 ножках, вообще не
+    /// поворачивался манипулятором вокруг мировой оси X. Раньше
+    /// `resting_face` выбирала опорную грань одной конкретной ножки;
+    /// каждый кадр это доворачивало тело обратно на эту одну ножку и
+    /// обнуляло угловую скорость, откатывая любой поворот от
+    /// манипулятора. Приоритет манипулятора над стабилизацией
+    /// (resolve_floor_collision не гасит вращение, пока активна
+    /// манипуляция) должен снять эту блокировку.
+    #[test]
+    fn table_can_be_rotated_by_manipulate_around_x() {
+        use crate::table::TableTovar;
+        let mut table = TableTovar::standard(8.0);
+        let mut transform = Transform::from_xyz(0.0, 0.35, 0.0);
+
+        let dt = 1.0 / 60.0;
+        // Даём столу осесть на пол.
+        for _ in 0..60 {
+            table.body_mut().linear_velocity += Vec3::NEG_Y * GRAVITY * dt;
+            {
+                let body = table.body_mut();
+                body.linear_velocity *= (1.0 - LINEAR_DAMPING * dt).max(0.0);
+                body.angular_velocity *= (1.0 - ANGULAR_DAMPING * dt).max(0.0);
+            }
+            transform.translation += table.body().linear_velocity * dt;
+            resolve_floor_collision(&mut transform, &mut table);
+        }
+        let settled_y = transform.translation.y;
+
+        table.manipulate(ManipulateConditions::for_face_turn(Vec3::X, 4.0));
+        for _ in 0..90 {
+            table.body_mut().linear_velocity += Vec3::NEG_Y * GRAVITY * dt;
+            {
+                let body = table.body_mut();
+                body.linear_velocity *= (1.0 - LINEAR_DAMPING * dt).max(0.0);
+                if body.active_manipulation.is_none() {
+                    body.angular_velocity *= (1.0 - ANGULAR_DAMPING * dt).max(0.0);
+                }
+            }
+            apply_manipulation_torque(&mut table, dt);
+            let body = table.body();
+            if body.angular_velocity.length_squared() > 1e-10 {
+                transform.rotation = (Quat::from_scaled_axis(body.angular_velocity * dt)
+                    * transform.rotation)
+                    .normalize();
+            }
+            transform.translation += body.linear_velocity * dt;
+            resolve_floor_collision(&mut transform, &mut table);
+        }
+
+        // Вращение вокруг X не меняет сам вектор X — проверяем Y
+        // (нормаль столешницы), который при повороте вокруг X обязан
+        // отклониться от вертикали, если стол реально провернулся.
+        let rotated_y = transform.rotation * Vec3::Y;
+        assert!(
+            rotated_y.dot(Vec3::Y) < 0.9,
+            "стол не повернулся манипулятором вокруг X: rotated_y={rotated_y:?}, settled_y={settled_y}"
+        );
+    }
+
+    /// Регрессия: лампа, стоящая нормально вертикально (не на боку), не
+    /// поворачивалась манипулятором вокруг мировой оси Y — то есть именно
+    /// той оси, что сонаправлена с направлением от меньшего основания
+    /// (плафона) к большему (основанию). Та же причина, что и у стола:
+    /// стабилизация плоского покоя каждый кадр гасила угловую скорость,
+    /// заданную манипулятором.
+    #[test]
+    fn lamp_standing_upright_can_be_rotated_around_its_own_axis() {
+        use crate::lamp::LampTovar;
+        let mut lamp = LampTovar::standard(3.0);
+        let mut transform = Transform::from_xyz(0.0, 0.65, 0.0);
+
+        let dt = 1.0 / 60.0;
+        for _ in 0..60 {
+            lamp.body_mut().linear_velocity += Vec3::NEG_Y * GRAVITY * dt;
+            {
+                let body = lamp.body_mut();
+                body.linear_velocity *= (1.0 - LINEAR_DAMPING * dt).max(0.0);
+                body.angular_velocity *= (1.0 - ANGULAR_DAMPING * dt).max(0.0);
+            }
+            transform.translation += lamp.body().linear_velocity * dt;
+            resolve_floor_collision(&mut transform, &mut lamp);
+        }
+
+        lamp.manipulate(ManipulateConditions::for_face_turn(Vec3::Y, 4.0));
+        for _ in 0..90 {
+            lamp.body_mut().linear_velocity += Vec3::NEG_Y * GRAVITY * dt;
+            {
+                let body = lamp.body_mut();
+                body.linear_velocity *= (1.0 - LINEAR_DAMPING * dt).max(0.0);
+                if body.active_manipulation.is_none() {
+                    body.angular_velocity *= (1.0 - ANGULAR_DAMPING * dt).max(0.0);
+                }
+            }
+            apply_manipulation_torque(&mut lamp, dt);
+            let body = lamp.body();
+            if body.angular_velocity.length_squared() > 1e-10 {
+                transform.rotation = (Quat::from_scaled_axis(body.angular_velocity * dt)
+                    * transform.rotation)
+                    .normalize();
+            }
+            transform.translation += body.linear_velocity * dt;
+            resolve_floor_collision(&mut transform, &mut lamp);
+        }
+
+        let rotated_x = transform.rotation * Vec3::X;
+        assert!(
+            rotated_x.dot(Vec3::X) < 0.9,
+            "лампа не повернулась манипулятором вокруг своей оси: rotated_x={rotated_x:?}"
+        );
+    }
+
+    /// Регрессия: лампа, лежащая на боку, при оседании иногда «застревала»
+    /// в положении, где грань основания выровнена идеально горизонтально,
+    /// а плафон (меньшее по сечению основание) остаётся висеть в воздухе
+    /// — потому что старая стабилизация выравнивала тело только по ОДНОЙ
+    /// грани и не учитывала вторую опору другого сечения. С манифолдом из
+    /// нескольких точек контакт должен учитывать обе опоры сразу, и
+    /// зазор под плафоном быть не должен на протяжении оседания.
+    #[test]
+    fn lamp_lying_on_side_does_not_leave_shade_floating() {
+        use crate::lamp::LampTovar;
+        let mut lamp = LampTovar::standard(3.0);
+        let mut transform = Transform::from_xyz(0.0, 0.5, 0.0)
+            .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2 * 0.99));
+
+        let dt = 1.0 / 60.0;
+        for i in 0..300 {
+            lamp.body_mut().linear_velocity += Vec3::NEG_Y * GRAVITY * dt;
+            {
+                let body = lamp.body_mut();
+                body.linear_velocity *= (1.0 - LINEAR_DAMPING * dt).max(0.0);
+                body.angular_velocity *= (1.0 - ANGULAR_DAMPING * dt).max(0.0);
+            }
+            let body = lamp.body();
+            if body.angular_velocity.length_squared() > 1e-10 {
+                transform.rotation = (Quat::from_scaled_axis(body.angular_velocity * dt)
+                    * transform.rotation)
+                    .normalize();
+            }
+            transform.translation += body.linear_velocity * dt;
+            resolve_floor_collision(&mut transform, &mut lamp);
+
+            // На последних кадрах (тело уже осело) все точки манифолда
+            // контакта должны быть у пола, а не только одна опора с
+            // другой висящей в воздухе.
+            if i >= 250 {
+                let local_down = transform.rotation.inverse() * Vec3::NEG_Y;
+                let manifold = lamp.support_points(local_down);
+                let heights: Vec<f32> = manifold
+                    .iter()
+                    .map(|&p| transform.transform_point(p).y)
+                    .collect();
+                let min_h = heights.iter().copied().fold(f32::MAX, f32::min);
+                let max_h = heights.iter().copied().fold(f32::MIN, f32::max);
+                assert!(
+                    max_h - min_h < 0.05,
+                    "на кадре {i} часть опоры лампы висит в воздухе: heights={heights:?}"
+                );
+            }
+        }
+    }
+
+    /// Регрессия: цилиндр, лежащий на боку, при manipulate-повороте вокруг
+    /// своей оси симметрии (Y) продолжал вращаться и медленно затухал
+    /// демпфированием после окончания манипуляции, вместо жёсткой
+    /// остановки. apply_manipulation_torque теперь обнуляет угловую
+    /// скорость в момент истечения манипуляции.
+    #[test]
+    fn manipulation_stops_angular_velocity_hard_on_finish() {
+        let mut t = ParallelogramTovar::new(Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0), 0.5, 2.0);
+        t.manipulate(ManipulateConditions {
+            axis: Vec3::Y,
+            angular_speed: 4.0,
+            duration: 0.1,
+        });
+
+        apply_manipulation_torque(&mut t, 0.05);
+        assert!((t.body().angular_velocity.length() - 4.0).abs() < 1e-5);
+
+        // Кадр, на котором манипуляция истекает.
+        apply_manipulation_torque(&mut t, 0.06);
+        assert!(t.body().active_manipulation.is_none());
+        assert_eq!(
+            t.body().angular_velocity,
+            Vec3::ZERO,
+            "угловая скорость должна обнуляться жёстко, а не гаситься демпфированием"
+        );
+    }
+
+    /// Тот же жёсткий стоп в полном интеграционном сценарии: цилиндр
+    /// лежит на боку (поворот на 90° вокруг Z ставит его ось симметрии,
+    /// локальную Y, вдоль мировой X), манипулятор крутит его вокруг этой
+    /// же мировой оси X — то есть вокруг его собственной оси симметрии.
+    /// Такое вращение не меняет высоту точки контакта, поэтому импульсная
+    /// формула твёрдого тела почти не реагирует на него (нормальная
+    /// составляющая скорости в точке контакта близка к нулю), и раньше
+    /// единственным тормозом было экспоненциальное демпфирование —
+    /// несколько секунд до остановки вместо мгновенной. Проверяем сразу
+    /// после кадра, на котором manipulate истекает — до того, как
+    /// последующее свободное падение и новый удар о пол успеют снова
+    /// сообщить телу небольшое вращение (это отдельная, ожидаемая физика,
+    /// а не то, что здесь проверяется).
+    #[test]
+    fn cylinder_lying_on_side_stops_hard_after_manipulate_around_symmetry_axis() {
+        use crate::cylinder::CylinderTovar;
+        let mut cyl = CylinderTovar::new(0.4, 1.0, 2.0);
+        // Поворот на 90° вокруг Z — цилиндр лежит на боку, ось симметрии
+        // (локальная Y) вдоль мировой X.
+        let mut transform = Transform::from_xyz(0.0, 0.4, 0.0)
+            .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2));
+
+        let dt = 1.0 / 60.0;
+        for _ in 0..30 {
+            cyl.body_mut().linear_velocity += Vec3::NEG_Y * GRAVITY * dt;
+            {
+                let body = cyl.body_mut();
+                body.linear_velocity *= (1.0 - LINEAR_DAMPING * dt).max(0.0);
+                body.angular_velocity *= (1.0 - ANGULAR_DAMPING * dt).max(0.0);
+            }
+            transform.translation += cyl.body().linear_velocity * dt;
+            resolve_floor_collision(&mut transform, &mut cyl);
+        }
+
+        cyl.manipulate(ManipulateConditions::for_face_turn(Vec3::X, 4.0));
+        let manipulation_duration = cyl
+            .body()
+            .active_manipulation
+            .as_ref()
+            .unwrap()
+            .conditions
+            .duration;
+        let manipulation_frames = (manipulation_duration / dt).ceil() as usize;
+        for i in 0..manipulation_frames {
+            cyl.body_mut().linear_velocity += Vec3::NEG_Y * GRAVITY * dt;
+            {
+                let body = cyl.body_mut();
+                body.linear_velocity *= (1.0 - LINEAR_DAMPING * dt).max(0.0);
+                if body.active_manipulation.is_none() {
+                    body.angular_velocity *= (1.0 - ANGULAR_DAMPING * dt).max(0.0);
+                }
+            }
+            apply_manipulation_torque(&mut cyl, dt);
+
+            // Ровно тот кадр, где manipulate истекает: сразу после
+            // apply_manipulation_torque угловая скорость должна быть
+            // обнулена жёстко — до какого-либо столкновения с полом на
+            // этом же кадре (у него своя, отдельная физика удара).
+            if i == manipulation_frames - 1 {
+                assert_eq!(
+                    cyl.body().angular_velocity,
+                    Vec3::ZERO,
+                    "манипуляция истекла, но угловая скорость не обнулена жёстко: {:?}",
+                    cyl.body().angular_velocity
+                );
+            }
+
+            let body = cyl.body();
+            if body.angular_velocity.length_squared() > 1e-10 {
+                transform.rotation = (Quat::from_scaled_axis(body.angular_velocity * dt)
+                    * transform.rotation)
+                    .normalize();
+            }
+            transform.translation += body.linear_velocity * dt;
+            resolve_floor_collision(&mut transform, &mut cyl);
+        }
+
+        assert!(
+            cyl.body().active_manipulation.is_none(),
+            "манипуляция должна была завершиться"
         );
     }
 }
