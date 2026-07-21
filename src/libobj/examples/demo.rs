@@ -72,18 +72,27 @@ fn setup(
     // Простые товары создают абстрактные фабрики: коробка, конверт
     // (высота стремится к нулю) и цилиндр. Штрих-код у каждого — на
     // случайном считываемом месте.
+    //
+    // Параллелограмм — призма с толщиной по локальной оси Z (грани
+    // «front»/«back»); без поворота эта ось смотрит вбок, и объект падает
+    // на ребро вместо широкой грани. Поворот на 90° вокруг X ставит его
+    // на «front»/«back» сразу — как коробка/конверт легли бы в жизни.
+    // У конверта (высота почти 0) без этого поворота устойчивого падения
+    // на грань почти не происходит: тонкая пластина, поставленная на
+    // ребро, вращается на грани баланса, а не переваливается.
+    let parallelogram_rest = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
     let parallelograms = ParallelogramFactory::default();
     parallelograms.create(TovarKind::Korobka).spawn(
         &mut commands,
         &mut meshes,
         &mut materials,
-        Transform::from_xyz(-5.5, 1.5, 0.0),
+        Transform::from_xyz(-5.5, 1.5, 0.0).with_rotation(parallelogram_rest),
     );
     parallelograms.create(TovarKind::Konvert).spawn(
         &mut commands,
         &mut meshes,
         &mut materials,
-        Transform::from_xyz(-3.3, 1.5, 0.0),
+        Transform::from_xyz(-3.3, 1.5, 0.0).with_rotation(parallelogram_rest),
     );
 
     let cylinders = CylinderFactory::default();
