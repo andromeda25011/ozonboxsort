@@ -74,6 +74,6 @@ pub use parallelogram::ParallelogramTovar;
 pub use table::TableTovar;
 pub use tovar::{
     ActiveManipulation, Barcode, Face, ManipulateConditions, RigidBody, ScanError, Tovar,
-    TovarPhysicsPlugin, BARCODE_FAIL_THRESHOLD, FLOOR_Y, GRAVITY, MANIPULATE_DAMAGE_CHANCE,
-    RESTITUTION, SCAN_UP_MIN_COS,
+    TovarPhysicsPlugin, BARCODE_FAIL_THRESHOLD, FACE_TURN_ANGLE, FLOOR_Y, GRAVITY,
+    MANIPULATE_DAMAGE_CHANCE, RESTITUTION, SCAN_UP_MIN_COS,
 };

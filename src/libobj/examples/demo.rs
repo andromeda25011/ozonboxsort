@@ -3,9 +3,12 @@
 //! и сталкиваются с полом по импульсной формуле твёрдого тела.
 //!
 //! Управление:
-//!   R — manipulate: вращение вокруг мировой оси Y (4 рад/с, 1.5 с)
-//!   T — manipulate: вращение вокруг мировой оси X (4 рад/с, 1.0 с)
-//!   N — noise: толчок в случайную горизонтальную сторону (импульс 3 Н·с)
+//!   R — manipulate: поворот примерно на одну грань вокруг мировой оси Y
+//!       (4 рад/с; длительность вычисляется через
+//!       `ManipulateConditions::for_face_turn`, к следующему возможному
+//!       месту штрих-кода)
+//!   T — manipulate: то же вокруг мировой оси X
+//!   N — noise: толчок в случайную горизонтальную сторону (импульс 1.5 Н·с)
 //!   S — scan: попытка считать штрих-код (код должен быть наверху)
 //!   Пробел — остановить движение
 //!   I — вывести в консоль грани и состояние штрих-кода
@@ -142,6 +145,12 @@ fn setup(
     ));
 }
 
+/// Угловая скорость manipulate, рад/с.
+const MANIPULATE_ANGULAR_SPEED: f32 = 4.0;
+
+/// Импульс толчка noise, Н·с.
+const NOISE_FORCE: f32 = 1.5;
+
 fn keyboard_control<T: Tovar + Component<Mutability = Mutable>>(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
@@ -149,27 +158,23 @@ fn keyboard_control<T: Tovar + Component<Mutability = Mutable>>(
 ) {
     for (transform, mut tovar) in &mut query {
         if keys.just_pressed(KeyCode::KeyR) {
-            tovar.manipulate(ManipulateConditions {
-                axis: Vec3::Y,
-                angular_speed: 4.0,
-                duration: 1.5,
-            });
-            info!("manipulate: ось Y, угловая скорость 4 рад/с, 1.5 с");
+            let conditions = ManipulateConditions::for_face_turn(Vec3::Y, MANIPULATE_ANGULAR_SPEED);
+            let duration = conditions.duration;
+            tovar.manipulate(conditions);
+            info!("manipulate: ось Y, угловая скорость {MANIPULATE_ANGULAR_SPEED} рад/с, {duration:.2} с");
         }
         if keys.just_pressed(KeyCode::KeyT) {
-            tovar.manipulate(ManipulateConditions {
-                axis: Vec3::X,
-                angular_speed: 4.0,
-                duration: 1.0,
-            });
-            info!("manipulate: ось X, угловая скорость 4 рад/с, 1.0 с");
+            let conditions = ManipulateConditions::for_face_turn(Vec3::X, MANIPULATE_ANGULAR_SPEED);
+            let duration = conditions.duration;
+            tovar.manipulate(conditions);
+            info!("manipulate: ось X, угловая скорость {MANIPULATE_ANGULAR_SPEED} рад/с, {duration:.2} с");
         }
         if keys.just_pressed(KeyCode::KeyN) {
             // Псевдослучайное горизонтальное направление из времени.
             let angle = time.elapsed_secs() * 7.31;
             let dir = Vec3::new(angle.cos(), 0.0, angle.sin());
-            tovar.noise(dir, 3.0);
-            info!("noise: направление {dir:.2?}, импульс 3 Н·с");
+            tovar.noise(dir, NOISE_FORCE);
+            info!("noise: направление {dir:.2?}, импульс {NOISE_FORCE} Н·с");
         }
         if keys.just_pressed(KeyCode::KeyS) {
             match tovar.scan(transform) {

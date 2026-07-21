@@ -230,6 +230,15 @@ pub(crate) fn random_barcode_value() -> u32 {
     rng::range_u32()
 }
 
+/// Угол поворота «на одну грань» для [`ManipulateConditions::for_face_turn`]:
+/// прямой угол (90°) — достаточно, чтобы гарантированно перевалить через
+/// ребро на соседнюю грань (следующую потенциальную область штрих-кода),
+/// не привязываясь к точной геометрии конкретного товара (у коробки грани
+/// действительно под 90°, у составных фигур вроде лампы/стола/гантели угол
+/// между соседними гранями другой, но 90° в любом случае хватает, чтобы
+/// перейти на новую грань, а не более того).
+pub const FACE_TURN_ANGLE: f32 = std::f32::consts::FRAC_PI_2;
+
 /// Условия вращения для `manipulate`.
 ///
 /// Манипулятор — внешнее устройство, а не сила, действующая через центр
@@ -250,6 +259,30 @@ pub struct ManipulateConditions {
     pub angular_speed: f32,
     /// Длительность манипуляции, с.
     pub duration: f32,
+}
+
+impl ManipulateConditions {
+    /// Условия для поворота примерно на одну грань ([`FACE_TURN_ANGLE`])
+    /// вокруг мировой оси `axis` с угловой скоростью `angular_speed`:
+    /// длительность вычисляется как `FACE_TURN_ANGLE / angular_speed`,
+    /// так что пользователю библиотеки не нужно считать её самостоятельно —
+    /// достаточно задать желаемую скорость вращения.
+    ///
+    /// `angular_speed` должна быть положительной; неположительное значение
+    /// даёт длительность `0.0` (манипуляция не окажет эффекта — вместо
+    /// деления на ноль/отрицательное число).
+    pub fn for_face_turn(axis: Vec3, angular_speed: f32) -> Self {
+        let duration = if angular_speed > 0.0 {
+            FACE_TURN_ANGLE / angular_speed
+        } else {
+            0.0
+        };
+        Self {
+            axis,
+            angular_speed,
+            duration,
+        }
+    }
 }
 
 /// Текущая манипуляция (момент прикладывается, пока `elapsed < duration`).
@@ -800,5 +833,53 @@ mod tests {
 
         apply_manipulation_torque(&mut t, 0.06);
         assert!(t.body().active_manipulation.is_none());
+    }
+
+    #[test]
+    fn for_face_turn_computes_duration_from_speed() {
+        let conditions = ManipulateConditions::for_face_turn(Vec3::Y, 4.0);
+        assert_eq!(conditions.axis, Vec3::Y);
+        assert_eq!(conditions.angular_speed, 4.0);
+        assert!((conditions.duration - FACE_TURN_ANGLE / 4.0).abs() < 1e-6);
+
+        // Вдвое большая скорость — вдвое меньшая длительность: угол
+        // поворота (площадь под графиком угловой скорости) неизменен.
+        let faster = ManipulateConditions::for_face_turn(Vec3::Y, 8.0);
+        assert!((faster.duration - conditions.duration / 2.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn for_face_turn_actually_rotates_by_face_turn_angle() {
+        let mut t = ParallelogramTovar::new(Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0), 0.5, 2.0);
+        let angular_speed = 3.0;
+        t.manipulate(ManipulateConditions::for_face_turn(Vec3::Y, angular_speed));
+
+        // Проигрываем манипуляцию небольшими шагами до её завершения и
+        // считаем реально накопленный угол поворота, как это делает
+        // interate: rotation += angular_velocity * dt.
+        let mut rotation = Quat::IDENTITY;
+        let dt = 1.0 / 240.0;
+        loop {
+            apply_manipulation_torque(&mut t, dt);
+            let body = t.body();
+            rotation = (Quat::from_scaled_axis(body.angular_velocity * dt) * rotation).normalize();
+            if body.active_manipulation.is_none() {
+                break;
+            }
+        }
+
+        let turned_angle = rotation.to_axis_angle().1;
+        assert!(
+            (turned_angle - FACE_TURN_ANGLE).abs() < 0.05,
+            "накопленный угол {turned_angle}, ожидался {FACE_TURN_ANGLE}"
+        );
+    }
+
+    #[test]
+    fn for_face_turn_nonpositive_speed_gives_zero_duration() {
+        let conditions = ManipulateConditions::for_face_turn(Vec3::Y, 0.0);
+        assert_eq!(conditions.duration, 0.0);
+        let conditions = ManipulateConditions::for_face_turn(Vec3::Y, -1.0);
+        assert_eq!(conditions.duration, 0.0);
     }
 }
