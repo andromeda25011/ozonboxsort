@@ -779,6 +779,30 @@ pub fn run_bench(mut args: BenchArgs) -> Result<(), String> {
         for (zone, m2) in &area.per_zone {
             println!("                 {:<40} {:>8.0} m²", zone.label(), m2);
         }
+        // Analytical cross-check (doc/AREA_MODEL.md): the closed-form scheme must
+        // reproduce the measured map. Only meaningful for the built-in demo layout.
+        if map_name == "demo_islands_shipyard" {
+            let predicted = crate::map::area_model::AreaScheme::demo().compute();
+            let zones_match = predicted.per_zone.iter().all(|(z, want)| {
+                area.per_zone
+                    .iter()
+                    .find(|(az, _)| az == z)
+                    .map(|(_, got)| got == want)
+                    .unwrap_or(false)
+            }) && predicted.per_zone.len() == area.per_zone.len();
+            let ok = predicted.envelope_m2 == area.envelope_m2
+                && predicted.width_cells == area.width_cells
+                && predicted.height_cells == area.height_cells
+                && predicted.process_m2 == area.process_m2
+                && predicted.free_m2 == area.free_m2
+                && zones_match;
+            println!(
+                "area cross-check  analytical scheme {:.0} m² vs map {:.0} m²  ·  per-zone {}",
+                predicted.envelope_m2,
+                area.envelope_m2,
+                if ok { "match ✓" } else { "MISMATCH ✗" }
+            );
+        }
         println!();
         // Bottleneck ranking (§5.3): operations ranked by cumulative blocked time —
         // the model surfacing its own узкие места, not just an external plot.
