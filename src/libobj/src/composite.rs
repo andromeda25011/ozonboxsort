@@ -145,6 +145,9 @@ impl Primitive {
                 let s = radius / 2.0_f32.sqrt();
                 faces.push(quad(name, *center + Vec3::Y * hy, Vec3::Y, Vec3::X, Vec3::NEG_Z, s, s));
                 faces.push(quad(name, *center - Vec3::Y * hy, Vec3::NEG_Y, Vec3::X, Vec3::Z, s, s));
+                // Боковые сегменты — многогранная аппроксимация круглой
+                // боковой поверхности, не настоящие плоские грани (см.
+                // Face::curved_approximation).
                 for i in 0..SEGMENTS {
                     let a0 = i as f32 / SEGMENTS as f32 * TAU;
                     let a1 = (i + 1) as f32 / SEGMENTS as f32 * TAU;
@@ -155,6 +158,7 @@ impl Primitive {
                         name,
                         vertices: [p(a1, -hy), p(a0, -hy), p(a0, hy), p(a1, hy)],
                         normal: Vec3::new(am.cos(), 0.0, am.sin()),
+                        curved_approximation: true,
                     });
                 }
                 faces
@@ -164,6 +168,8 @@ impl Primitive {
 }
 
 /// Грань-квад по центру, нормали и ортам сторон (требование: t × b = n).
+/// Всегда настоящая плоская грань (кубоид или торец цилиндра) — см.
+/// [`Face::curved_approximation`].
 fn quad(name: &'static str, center: Vec3, normal: Vec3, t: Vec3, b: Vec3, ht: f32, hb: f32) -> Face {
     Face {
         name,
@@ -174,6 +180,7 @@ fn quad(name: &'static str, center: Vec3, normal: Vec3, t: Vec3, b: Vec3, ht: f3
             center - t * ht + b * hb,
         ],
         normal,
+        curved_approximation: false,
     }
 }
 

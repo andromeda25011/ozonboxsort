@@ -52,31 +52,37 @@ impl ParallelogramTovar {
                 name: "front",
                 vertices: [front[0], front[1], front[2], front[3]],
                 normal: Vec3::Z,
+                curved_approximation: false,
             },
             Face {
                 name: "back",
                 vertices: [back[3], back[2], back[1], back[0]],
                 normal: Vec3::NEG_Z,
+                curved_approximation: false,
             },
             Face {
                 name: "bottom",
                 vertices: [back[0], back[1], front[1], front[0]],
                 normal: side_normal(corners[0], corners[1]),
+                curved_approximation: false,
             },
             Face {
                 name: "right",
                 vertices: [back[1], back[2], front[2], front[1]],
                 normal: side_normal(corners[1], corners[2]),
+                curved_approximation: false,
             },
             Face {
                 name: "top",
                 vertices: [back[2], back[3], front[3], front[2]],
                 normal: side_normal(corners[2], corners[3]),
+                curved_approximation: false,
             },
             Face {
                 name: "left",
                 vertices: [back[3], back[0], front[0], front[3]],
                 normal: side_normal(corners[3], corners[0]),
+                curved_approximation: false,
             },
         ];
 

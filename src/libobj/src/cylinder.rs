@@ -55,6 +55,7 @@ impl CylinderTovar {
                 point(deg(90.0), hy),
             ],
             normal: Vec3::Y,
+            curved_approximation: false,
         });
         faces.push(Face {
             name: "bottom",
@@ -65,9 +66,12 @@ impl CylinderTovar {
                 point(deg(-90.0), -hy),
             ],
             normal: Vec3::NEG_Y,
+            curved_approximation: false,
         });
 
-        // Боковые сегменты (индексы 2..2+SEGMENTS).
+        // Боковые сегменты (индексы 2..2+SEGMENTS) — многогранная
+        // аппроксимация круглой боковой поверхности, не настоящие плоские
+        // грани (см. Face::curved_approximation).
         for i in 0..SEGMENTS {
             let a0 = i as f32 / SEGMENTS as f32 * TAU;
             let a1 = (i + 1) as f32 / SEGMENTS as f32 * TAU;
@@ -81,6 +85,7 @@ impl CylinderTovar {
                     point(a1, hy),
                 ],
                 normal: Vec3::new(am.cos(), 0.0, am.sin()),
+                curved_approximation: true,
             });
         }
 

@@ -28,6 +28,16 @@ pub struct Face {
     pub vertices: [Vec3; 4],
     /// Внешняя нормаль грани.
     pub normal: Vec3,
+    /// `true` — грань лишь один сегмент многогранной аппроксимации
+    /// изогнутой поверхности (боковина цилиндра), а не настоящая плоская
+    /// грань объекта. Такие грани не должны считаться опорной плоскостью
+    /// в [`Tovar::resting_face`]: цилиндр, лежащий на боку, физически
+    /// касается пола линией по образующей (см. аналитический
+    /// [`Tovar::support`] у [`crate::cylinder::CylinderTovar`]), а не
+    /// одним из дискретных сегментов, которые лишь приближают его форму
+    /// для отрисовки. Настоящие плоские грани (кубоид, торцы цилиндра) —
+    /// `false`.
+    pub curved_approximation: bool,
 }
 
 impl Face {
@@ -386,14 +396,27 @@ pub trait Tovar {
     /// грани легко превышает такой эпсилон, манифолд схлопывается обратно
     /// к одной вершине, и дрожание возвращается. Выбор по нормали грани
     /// от наклона не зависит.
+    ///
+    /// Грани с [`Face::curved_approximation`] исключаются из рассмотрения:
+    /// это лишь сегменты многогранной аппроксимации изогнутой боковой
+    /// поверхности (цилиндр), не настоящие плоские грани объекта. Цилиндр
+    /// (сам по себе или как часть составного тела вроде стойки лампы),
+    /// упавший на бок, при определённом угле поворота выставляет один из
+    /// таких сегментов почти перпендикулярно `dir` — без этого исключения
+    /// он ошибочно распознавался бы как опорная плоскость, и объект
+    /// «прилипал» бы к текущему сегменту: выравнивание в
+    /// [`resolve_floor_collision`] каждый кадр подгоняло бы поворот назад
+    /// к этому сегменту, отменяя любое вращение (в том числе от
+    /// манипулятора) и не давая телу докатиться до соседнего сегмента —
+    /// видимая невозможность перевернуться, а из-за грубости
+    /// многогранника — ещё и проваливание под пол на неверную глубину.
     fn resting_face(&self, dir: Vec3) -> &Face {
-        let best_normal_alignment = self
-            .faces()
-            .iter()
+        let flat_faces = self.faces().iter().filter(|f| !f.curved_approximation);
+        let best_normal_alignment = flat_faces
+            .clone()
             .map(|f| f.normal.dot(dir))
             .fold(f32::MIN, f32::max);
-        self.faces()
-            .iter()
+        flat_faces
             .filter(|f| best_normal_alignment - f.normal.dot(dir) <= RESTING_FACE_NORMAL_EPSILON)
             .max_by(|a, b| {
                 a.center()
@@ -401,7 +424,9 @@ pub trait Tovar {
                     .partial_cmp(&b.center().dot(dir))
                     .unwrap_or(std::cmp::Ordering::Equal)
             })
-            .expect("у товара должна быть хотя бы одна грань")
+            .expect(
+                "у товара должна быть хотя бы одна плоская (не аппроксимирующая кривизну) грань",
+            )
     }
 
     fn body(&self) -> &RigidBody;
@@ -963,6 +988,73 @@ mod tests {
             contact.y >= FLOOR_Y - 1e-3,
             "стол провалился сквозь пол: contact.y={}",
             contact.y
+        );
+    }
+
+    /// Регрессия: лампа, лежащая на боку так, что её длинная ось (стойка +
+    /// плафон) почти сонаправлена с мировой X, не должна проваливаться под
+    /// пол и не должна «прилипать» намертво к текущему положению. Раньше
+    /// боковые грани-сегменты цилиндра-стойки (многогранная аппроксимация
+    /// круглой поверхности) участвовали в поиске опорной грани наравне с
+    /// настоящими плоскими гранями: при определённом угле поворота один из
+    /// сегментов оказывался почти перпендикулярен направлению падения,
+    /// resting_face принимала его за плоскую опору, и resolve_floor_collision
+    /// каждый кадр подгоняла тело обратно к этому сегменту — отменяя
+    /// вращение от манипулятора и проваливая объект на глубину, которая
+    /// зависела от грубости многогранника, а не от истинной геометрии
+    /// цилиндра.
+    #[test]
+    fn lamp_lying_on_side_can_still_be_rotated_by_manipulate() {
+        use crate::lamp::LampTovar;
+        let mut lamp = LampTovar::standard(3.0);
+        // Чуть меньше 90° вокруг Z — "докатившаяся" почти на бок лампа,
+        // длинная часть почти вдоль мировой X, как после реального падения.
+        let mut transform = Transform::from_xyz(0.0, 0.5, 0.0)
+            .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2 * 0.97));
+
+        let dt = 1.0 / 60.0;
+        for i in 0..180 {
+            lamp.body_mut().linear_velocity += Vec3::NEG_Y * GRAVITY * dt;
+            {
+                let body = lamp.body_mut();
+                body.linear_velocity *= (1.0 - LINEAR_DAMPING * dt).max(0.0);
+                body.angular_velocity *= (1.0 - ANGULAR_DAMPING * dt).max(0.0);
+            }
+            let body = lamp.body();
+            if body.angular_velocity.length_squared() > 1e-10 {
+                transform.rotation = (Quat::from_scaled_axis(body.angular_velocity * dt)
+                    * transform.rotation)
+                    .normalize();
+            }
+            transform.translation += body.linear_velocity * dt;
+            resolve_floor_collision(&mut transform, &mut lamp);
+
+            // Объект не должен провалиться под пол на любом кадре.
+            let local_down = transform.rotation.inverse() * Vec3::NEG_Y;
+            let contact = transform.transform_point(lamp.support(local_down));
+            assert!(
+                contact.y >= FLOOR_Y - 1e-3,
+                "лампа провалилась сквозь пол на кадре {i}: contact.y={}",
+                contact.y
+            );
+
+            if i == 60 {
+                // Манипулятор пытается перевернуть лампу вокруг мировой X —
+                // именно та ось, что сонаправлена с длинной частью лампы.
+                lamp.manipulate(ManipulateConditions::for_face_turn(Vec3::X, 4.0));
+            }
+            if lamp.body().active_manipulation.is_some() {
+                apply_manipulation_torque(&mut lamp, dt);
+            }
+        }
+
+        // Манипулятор должен был реально повернуть тело — угол между
+        // положением до и после манипуляции заметно отличен от нуля,
+        // а не «отменён» выравниванием на плоский покой.
+        let rotated_x = transform.rotation * Vec3::X;
+        assert!(
+            rotated_x.dot(Vec3::X) < 0.9,
+            "лампа не провернулась манипулятором: rotated_x={rotated_x:?}"
         );
     }
 }
