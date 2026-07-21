@@ -4,6 +4,7 @@
 //! Визуально объект собирается из примитивов Bevy: параллелограмм — из двух
 //! `Extrusion<Triangle2d>`, штрих-код — из примитивов `Rectangle`.
 
+use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::math::primitives::{Extrusion, Rectangle as RectPrimitive, Triangle2d};
 use bevy::prelude::*;
 
@@ -149,19 +150,25 @@ impl ParallelogramTovar {
 
             // Штрих-код: белая подложка + чёрные полосы (примитивы Rectangle),
             // с небольшим отступом от грани по её нормали против z-fighting.
+            // NotShadowCaster/NotShadowReceiver — иначе тонкая накладка
+            // отбрасывает на корпус собственную тень (паразитная полоса
+            // на месте кода) и принимает чужую (код гаснет в тени корпуса).
             let label_pos = barcode.local_position + barcode_normal * 0.002;
             parent.spawn((
                 Mesh3d(meshes.add(RectPrimitive::new(barcode.size.x, barcode.size.y))),
                 MeshMaterial3d(label_material),
                 Transform::from_translation(label_pos).with_rotation(label_rotation),
+                NotShadowCaster,
+                NotShadowReceiver,
             ));
 
-            let stripes = 9;
+            let widths = barcode.bar_widths();
+            let stripes = widths.len();
             let stripe_w = barcode.size.x * 0.6 / stripes as f32;
-            for i in 0..stripes {
+            for (i, frac) in widths.into_iter().enumerate() {
                 let t = (i as f32 + 0.5) / stripes as f32 - 0.5;
-                // Полосы разной ширины, как у настоящего штрих-кода.
-                let w = stripe_w * if i % 3 == 0 { 0.9 } else { 0.5 };
+                // Ширина полосы кодирует бит содержимого штрих-кода.
+                let w = stripe_w * frac;
                 parent.spawn((
                     Mesh3d(meshes.add(RectPrimitive::new(w, barcode.size.y * 0.75))),
                     MeshMaterial3d(stripe_material.clone()),
@@ -170,6 +177,8 @@ impl ParallelogramTovar {
                             + label_rotation * Vec3::new(t * barcode.size.x * 0.85, 0.0, 0.002),
                     )
                     .with_rotation(label_rotation),
+                    NotShadowCaster,
+                    NotShadowReceiver,
                 ));
             }
         });
@@ -346,6 +355,7 @@ mod tests {
             size: Vec2::ONE,
             normal: Vec3::Z,
             damage: 0.0,
+            code: 0,
         };
         assert!((barcode.read_probability() - 1.0).abs() < 1e-6);
         barcode.apply_damage(BARCODE_FAIL_THRESHOLD / 2.0);

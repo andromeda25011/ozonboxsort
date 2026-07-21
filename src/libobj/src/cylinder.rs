@@ -9,6 +9,7 @@
 
 use std::f32::consts::TAU;
 
+use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::math::primitives::{Cylinder, Rectangle as RectPrimitive};
 use bevy::prelude::*;
 
@@ -149,17 +150,23 @@ impl CylinderTovar {
 
             // Штрих-код: белая подложка + чёрные полосы, с небольшим
             // отступом от поверхности по нормали против z-fighting.
+            // NotShadowCaster/NotShadowReceiver — иначе тонкая накладка
+            // отбрасывает на корпус собственную тень (паразитная полоса
+            // на месте кода) и принимает чужую (код гаснет в тени корпуса).
             parent.spawn((
                 Mesh3d(meshes.add(RectPrimitive::new(barcode.size.x, barcode.size.y))),
                 MeshMaterial3d(label_material),
                 Transform::from_translation(label_pos).with_rotation(label_rotation),
+                NotShadowCaster,
+                NotShadowReceiver,
             ));
 
-            let stripes = 9;
+            let widths = barcode.bar_widths();
+            let stripes = widths.len();
             let stripe_w = barcode.size.x * 0.6 / stripes as f32;
-            for i in 0..stripes {
+            for (i, frac) in widths.into_iter().enumerate() {
                 let t = (i as f32 + 0.5) / stripes as f32 - 0.5;
-                let w = stripe_w * if i % 3 == 0 { 0.9 } else { 0.5 };
+                let w = stripe_w * frac;
                 parent.spawn((
                     Mesh3d(meshes.add(RectPrimitive::new(w, barcode.size.y * 0.75))),
                     MeshMaterial3d(stripe_material.clone()),
@@ -168,6 +175,8 @@ impl CylinderTovar {
                             + label_rotation * Vec3::new(t * barcode.size.x * 0.85, 0.0, 0.002),
                     )
                     .with_rotation(label_rotation),
+                    NotShadowCaster,
+                    NotShadowReceiver,
                 ));
             }
         });
@@ -204,6 +213,7 @@ fn random_barcode(radius: f32, height: f32) -> Barcode {
                 size: Vec2::new(radius * MAX_BARCODE_ARC, side_h),
                 normal: Vec3::new(angle.cos(), 0.0, angle.sin()),
                 damage: 0.0,
+                code: crate::tovar::random_barcode_value(),
             }
         }
         cap => {
@@ -224,6 +234,7 @@ fn random_barcode(radius: f32, height: f32) -> Barcode {
                 size,
                 normal,
                 damage: 0.0,
+                code: crate::tovar::random_barcode_value(),
             }
         }
     }

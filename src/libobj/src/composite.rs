@@ -20,6 +20,7 @@
 use std::f32::consts::{PI, TAU};
 use std::ops::Range;
 
+use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::math::primitives::{Cuboid, Cylinder, Rectangle as RectPrimitive};
 use bevy::prelude::*;
 
@@ -312,6 +313,21 @@ pub(crate) fn cap_barcode_placement(cap_center: Vec3, radius: f32) -> (Vec3, Vec
     )
 }
 
+/// Наклейка штрих-кода как визуальный бандл: меш, материал, трансформ и
+/// маркеры теней. Наклейка — тонкая накладка поверх поверхности объекта
+/// (со сдвигом по нормали против z-fighting), поэтому она не должна ни
+/// отбрасывать тень на саму поверхность (`NotShadowCaster`, иначе на месте
+/// кода появляется паразитная тёмная полоса), ни принимать чужую
+/// (`NotShadowReceiver`, иначе тень от объекта ложится на код и «съедает»
+/// его контраст).
+pub(crate) type StickerPart = (
+    Mesh3d,
+    MeshMaterial3d<StandardMaterial>,
+    Transform,
+    NotShadowCaster,
+    NotShadowReceiver,
+);
+
 /// Детали визуализации штрих-кода: белая подложка и чёрные полосы.
 /// `tangent` — направление первой стороны наклейки (перпендикуляр к её
 /// нормали); для плоских граней передавайте направление первого ребра
@@ -321,7 +337,7 @@ pub(crate) fn barcode_sticker_parts(
     materials: &mut Assets<StandardMaterial>,
     barcode: &Barcode,
     tangent: Vec3,
-) -> Vec<(Mesh3d, MeshMaterial3d<StandardMaterial>, Transform)> {
+) -> Vec<StickerPart> {
     let label_material = materials.add(StandardMaterial {
         base_color: Color::srgb(0.95, 0.95, 0.92),
         perceptual_roughness: 0.6,
@@ -342,13 +358,16 @@ pub(crate) fn barcode_sticker_parts(
         Mesh3d(meshes.add(RectPrimitive::new(barcode.size.x, barcode.size.y))),
         MeshMaterial3d(label_material),
         Transform::from_translation(position).with_rotation(rotation),
+        NotShadowCaster,
+        NotShadowReceiver,
     )];
 
-    let stripes = 9;
+    let widths = barcode.bar_widths();
+    let stripes = widths.len();
     let stripe_w = barcode.size.x * 0.6 / stripes as f32;
-    for i in 0..stripes {
+    for (i, frac) in widths.into_iter().enumerate() {
         let t = (i as f32 + 0.5) / stripes as f32 - 0.5;
-        let w = stripe_w * if i % 3 == 0 { 0.9 } else { 0.5 };
+        let w = stripe_w * frac;
         parts.push((
             Mesh3d(meshes.add(RectPrimitive::new(w, barcode.size.y * 0.75))),
             MeshMaterial3d(stripe_material.clone()),
@@ -356,6 +375,8 @@ pub(crate) fn barcode_sticker_parts(
                 position + rotation * Vec3::new(t * barcode.size.x * 0.85, 0.0, 0.002),
             )
             .with_rotation(rotation),
+            NotShadowCaster,
+            NotShadowReceiver,
         ));
     }
 

@@ -64,6 +64,9 @@ pub const RESTITUTION: f32 = 0.3;
 /// иначе покоящиеся объекты бесконечно мелко подпрыгивают.
 const RESTING_SPEED: f32 = 0.5;
 
+/// Число полос в отрисовке штрих-кода (см. [`Barcode::bar_widths`]).
+pub const BARCODE_BARS: usize = 9;
+
 /// Положение штрих-кода на объекте.
 #[derive(Debug, Clone)]
 pub struct Barcode {
@@ -77,12 +80,30 @@ pub struct Barcode {
     pub normal: Vec3,
     /// Накопленное повреждение: 0 — целый, 1 — полностью уничтожен.
     pub damage: f32,
+    /// Условное числовое содержимое кода — то, что «считывает» сканер.
+    /// Ширины полос в отрисовке получаются из его битов ([`Self::bar_widths`]),
+    /// поэтому у разных товаров узор действительно разный, а не декоративный.
+    pub code: u32,
 }
 
 impl Barcode {
     /// Добавляет повреждение, суммарное значение ограничено `[0, 1]`.
     pub fn apply_damage(&mut self, amount: f32) {
         self.damage = (self.damage + amount).clamp(0.0, 1.0);
+    }
+
+    /// Относительные ширины полос ([`BARCODE_BARS`] штук, доля `[0, 1]` от
+    /// максимальной ширины), полученные из бит [`Self::code`]: единичный бит —
+    /// широкая полоса, нулевой — узкая. Так узор действительно кодирует
+    /// содержимое кода, а не является декоративным чередованием.
+    pub fn bar_widths(&self) -> [f32; BARCODE_BARS] {
+        std::array::from_fn(|i| {
+            if (self.code >> (i as u32 % 32)) & 1 == 1 {
+                0.9
+            } else {
+                0.5
+            }
+        })
     }
 
     /// Вероятность успешного считывания (без учёта ориентации):
@@ -172,6 +193,7 @@ pub(crate) fn barcode_from_candidates(
             size: Vec2::splat(0.01),
             normal: face.normal,
             damage: 0.0,
+            code: random_barcode_value(),
         };
     }
     let (face_index, (local_position, size)) = candidates[rng::range_usize(candidates.len())];
@@ -181,7 +203,13 @@ pub(crate) fn barcode_from_candidates(
         size,
         normal: faces[face_index].normal,
         damage: 0.0,
+        code: random_barcode_value(),
     }
+}
+
+/// Случайное значение содержимого штрих-кода.
+pub(crate) fn random_barcode_value() -> u32 {
+    rng::range_u32()
 }
 
 /// Условия вращения для `manipulate`.
