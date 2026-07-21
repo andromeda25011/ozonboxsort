@@ -86,7 +86,7 @@ const FLAT_REST_EPSILON: f32 = 0.02;
 /// горизонтальной по высоте вершин, — например, торец одиночного
 /// цилиндра, лежащего на боку, — вершины ошибочно считались бы манифолдом
 /// контакта, хотя сама грань пол не касается.
-const FLAT_REST_MIN_COS: f32 = 0.966; // ~15°
+pub(crate) const FLAT_REST_MIN_COS: f32 = 0.966; // ~15°
 
 /// Допуск по `normal.dot(dir)` для [`Tovar::support_points`]: грани, чья
 /// нормаль отличается от самой выровненной вниз не более чем на этот
@@ -96,6 +96,15 @@ const FLAT_REST_MIN_COS: f32 = 0.966; // ~15°
 /// плавающей точкой, а не почти совпадают — строгое равенство было бы
 /// хрупким.
 const RESTING_FACE_NORMAL_EPSILON: f32 = 1e-4;
+
+/// Допуск по глубине точек манифолда составного тела (см.
+/// [`crate::composite::CompositeBody::support_points`]) — как
+/// [`FLAT_REST_EPSILON`], но нужен отдельным именем в другом модуле для
+/// той же роли: среди точек контакта разных примитивов составного тела
+/// (например, 4 ножки стола и его столешница) реально касающимися пола
+/// на этом кадре считаются только те, что не глубже этого порога от
+/// самой глубокой.
+pub(crate) const COMPOSITE_CONTACT_DEPTH_EPSILON: f32 = FLAT_REST_EPSILON;
 
 /// Число проходов последовательного импульса по манифолду контакта за
 /// кадр (см. [`resolve_floor_collision`]). Один проход по нескольким
@@ -107,6 +116,13 @@ const RESTING_FACE_NORMAL_EPSILON: f32 = 1e-4;
 /// уменьшается на порядок, и через MANIFOLD_ITERATIONS итераций скорость
 /// во всех точках манифолда сходится к нулевой нормальной составляющей.
 const MANIFOLD_ITERATIONS: usize = 8;
+
+/// Предел прироста угловой скорости за кадр от опрокидывающего момента
+/// (см. [`tipping_angular_acceleration`]), рад/с. У лёгких и тонких тел
+/// момент инерции по толщине очень мал, и тот же момент силы тяжести даёт
+/// непропорционально большое угловое ускорение — без ограничения
+/// опрокидывание выглядело бы как резкий рывок вместо плавного заваливания.
+const MAX_TIPPING_ANGULAR_SPEED_DELTA: f32 = 3.0;
 
 /// Число полос в отрисовке штрих-кода (см. [`Barcode::bar_widths`]).
 pub const BARCODE_BARS: usize = 9;
@@ -556,7 +572,7 @@ fn integrate<T: Tovar + Component<Mutability = Mutable>>(
         transform.translation += body.linear_velocity * dt;
 
         // Столкновение с полом.
-        resolve_floor_collision(&mut *transform, &mut *tovar);
+        resolve_floor_collision(&mut *transform, &mut *tovar, dt);
     }
 }
 
@@ -648,7 +664,7 @@ pub(crate) fn apply_manipulation_torque<T: Tovar>(tovar: &mut T, dt: f32) {
 /// накопленный запас `linear_velocity.y` даёт непропорционально сильный
 /// удар — резкий скачок угловой скорости на первом же кадре после
 /// manipulate вместо ожидаемого покоя.
-pub(crate) fn resolve_floor_collision<T: Tovar>(transform: &mut Transform, tovar: &mut T) {
+pub(crate) fn resolve_floor_collision<T: Tovar>(transform: &mut Transform, tovar: &mut T, dt: f32) {
     let local_down = (transform.rotation.inverse() * Vec3::NEG_Y).normalize_or_zero();
     let manifold = tovar.support_points(local_down);
     let deepest_local = manifold
@@ -682,6 +698,22 @@ pub(crate) fn resolve_floor_collision<T: Tovar>(transform: &mut Transform, tovar
         .into_iter()
         .filter(|p| deepest_alignment - p.dot(local_down) <= FLAT_REST_EPSILON)
         .collect();
+
+    // Опрокидывающий момент: если центр масс (начало локальных координат)
+    // не проецируется внутрь опорного многоугольника контактных точек,
+    // тело физически неустойчиво на этой грани — сила тяжести создаёт
+    // момент относительно ближайшего края опоры, и тело должно
+    // опрокидываться, а не «замирать» на грани только потому, что её
+    // нормаль случайно оказалась близко к вертикали. Без этого момента
+    // тонкий объект (конверт, толщина ≪ ширины), упавший почти на ребро,
+    // мог целиком остановиться на этом ребре: контактные импульсы гасят
+    // угловую скорость до нуля независимо от того, устойчиво ли это
+    // положение — единственный источник вращения в системе.
+    let tipping = tipping_angular_acceleration(&contact_points, local_down, tovar, dt);
+    if let Some(delta) = tipping {
+        tovar.body_mut().angular_velocity += delta;
+    }
+    let is_stable = tipping.is_none();
 
     let normal = Vec3::Y;
     // Несколько проходов по манифолду (Gauss-Seidel) — см. MANIFOLD_ITERATIONS:
@@ -735,12 +767,15 @@ pub(crate) fn resolve_floor_collision<T: Tovar>(transform: &mut Transform, tovar
     // проходов обычно остаётся небольшая систематическая невязка
     // (линейная и угловая скорость малы, но не нулевые), которая иначе
     // копится кадр за кадром и медленно «поднимает» лежащее тело. Для
-    // настоящего плоского покоя (манифолд из ≥3 некомпланарных по факту
-    // точек — то есть тело действительно лежит гранью/несколькими
-    // опорами, а не одной точкой) остаточная скорость ниже RESTING_SPEED
-    // обнуляется явно: на этом масштабе она уже не физический сигнал, а
-    // погрешность накопления импульсов.
-    if contact_points.len() >= 3 {
+    // настоящего плоского покоя (манифолд из ≥2 точек, то есть тело
+    // действительно лежит гранью/несколькими опорами, а не одной точкой,
+    // И геометрически устойчиво — центр масс над опорой) остаточная
+    // скорость ниже RESTING_SPEED обнуляется явно: на этом масштабе она
+    // уже не физический сигнал, а погрешность накопления импульсов. Если
+    // тело неустойчиво (`!is_stable`), clamp не применяется — угловой
+    // скорости от опрокидывающего момента дают возможность накопиться,
+    // а не гасят её здесь же на месте.
+    if contact_points.len() >= 2 && is_stable {
         let body = tovar.body_mut();
         if body.linear_velocity.y.abs() < RESTING_SPEED {
             body.linear_velocity.y = 0.0;
@@ -749,6 +784,152 @@ pub(crate) fn resolve_floor_collision<T: Tovar>(transform: &mut Transform, tovar
             body.angular_velocity = Vec3::ZERO;
         }
     }
+}
+
+/// Момент силы тяжести относительно опорного многоугольника контактных
+/// точек: `None`, если центр масс (начало локальных координат тела)
+/// проецируется внутрь этого многоугольника вдоль `local_down` (тело
+/// статически устойчиво на этой опоре — сила тяжести не создаёт
+/// опрокидывающего момента). Иначе — `Some(Δω)`, приращение угловой
+/// скорости за шаг `dt` от момента `τ = r × (m·g)`, где `r` — плечо от
+/// ближайшей к проекции центра масс точки/ребра опоры до центра масс;
+/// величина ограничена [`MAX_TIPPING_ANGULAR_SPEED_DELTA`] за кадр — у
+/// лёгких тонких тел момент инерции по толщине очень мал, и без предела
+/// то же самое τ давало бы визуально резкий рывок вместо плавного заваливания.
+///
+/// Меньше 2 контактных точек — не грань, momentum здесь не применяется:
+/// для одной точки (угол/ребро) переворот уже управляется обычной
+/// импульсной формулой с плечом в основном разрешении столкновения.
+///
+/// Для 2 точек устойчивость проверяется как «проекция центра масс лежит
+/// на отрезке между ними» (в пределах допуска), для ≥3 — как «проекция
+/// центра масс находится по внутреннюю сторону от всех рёбер выпуклой
+/// оболочки в плоскости, перпендикулярной `local_down`». Обе проверки
+/// используют одну и ту же пару ортогональных осей `u, v` (базис
+/// плоскости опоры), которую даёт [`support_plane_basis`].
+fn tipping_angular_acceleration<T: Tovar>(
+    contact_points: &[Vec3],
+    local_down: Vec3,
+    tovar: &T,
+    dt: f32,
+) -> Option<Vec3> {
+    if contact_points.len() < 2 {
+        return None;
+    }
+
+    let (u, v) = support_plane_basis(local_down);
+    // Центр масс — начало локальных координат по построению CompositeBody
+    // и ParallelogramTovar/CylinderTovar (центр масс всегда в нуле).
+    let com_2d = Vec2::ZERO;
+    let points_2d: Vec<Vec2> = contact_points
+        .iter()
+        .map(|p| Vec2::new(p.dot(u), p.dot(v)))
+        .collect();
+
+    // Ближайшая точка на границе опоры к проекции центра масс — и флаг,
+    // снаружи ли центр масс. Для 2 точек граница — сам отрезок между ними;
+    // для ≥3 — рёбра выпуклой оболочки, приближённые здесь центроидным
+    // многоугольником точек в порядке обхода (манифолды здесь малы и
+    // почти всегда уже выпуклы по построению — все точки одного примитива
+    // или одной грани).
+    let (closest_on_edge, outside) = if points_2d.len() == 2 {
+        let a = points_2d[0];
+        let b = points_2d[1];
+        let ab = b - a;
+        let len2 = ab.length_squared();
+        let closest = if len2 < 1e-12 {
+            a
+        } else {
+            let t = ((com_2d - a).dot(ab) / len2).clamp(0.0, 1.0);
+            a + ab * t
+        };
+        // «Внутри» отрезка — центр масс не дальше FLAT_REST_EPSILON от
+        // самой линии (тело балансирует вдоль неё, а не только в торцах).
+        let outside = com_2d.distance(closest) > FLAT_REST_EPSILON;
+        (closest, outside)
+    } else {
+        let centroid = points_2d.iter().copied().sum::<Vec2>() / points_2d.len() as f32;
+        let mut ordered = points_2d.clone();
+        ordered.sort_by(|a, b| {
+            let angle_a = (*a - centroid).to_angle();
+            let angle_b = (*b - centroid).to_angle();
+            angle_a.partial_cmp(&angle_b).unwrap()
+        });
+
+        let mut outside = false;
+        let mut best_edge: Option<(Vec2, Vec2)> = None;
+        let mut best_dist = f32::MAX;
+        for i in 0..ordered.len() {
+            let a = ordered[i];
+            let b = ordered[(i + 1) % ordered.len()];
+            let edge = b - a;
+            let to_com = com_2d - a;
+            // Знак внешнего произведения: если для какого-то ребра центр
+            // масс справа от направления обхода — он вне многоугольника.
+            let cross = edge.x * to_com.y - edge.y * to_com.x;
+            if cross < 0.0 {
+                outside = true;
+            }
+            let len2 = edge.length_squared();
+            let t = if len2 < 1e-12 {
+                0.0
+            } else {
+                (to_com.dot(edge) / len2).clamp(0.0, 1.0)
+            };
+            let closest = a + edge * t;
+            let dist = com_2d.distance(closest);
+            if dist < best_dist {
+                best_dist = dist;
+                best_edge = Some((a, b));
+            }
+        }
+        let closest = best_edge
+            .map(|(a, b)| {
+                let edge = b - a;
+                let len2 = edge.length_squared();
+                let t = if len2 < 1e-12 {
+                    0.0
+                } else {
+                    ((com_2d - a).dot(edge) / len2).clamp(0.0, 1.0)
+                };
+                a + edge * t
+            })
+            .unwrap_or(centroid);
+        (closest, outside)
+    };
+
+    if !outside {
+        return None;
+    }
+
+    // Плечо (локальные координаты, лежит в плоскости опоры — компонента
+    // вдоль local_down нулевая) от края опоры до центра масс, и момент
+    // τ = r × F относительно этого края: сила тяжести действует в центре
+    // масс, значит момент относительно точки опоры равен смещению центра
+    // масс от этой точки, помноженному на вес F = mass·g.
+    let r = -((closest_on_edge.x - com_2d.x) * u + (closest_on_edge.y - com_2d.y) * v);
+    let weight = Vec3::NEG_Y * GRAVITY * tovar.mass();
+    let torque = r.cross(weight);
+    if torque.length_squared() < 1e-12 {
+        return None;
+    }
+    let inertia = tovar.moment_of_inertia(torque.normalize()).max(1e-6);
+    let delta = torque / inertia * dt;
+    let delta = if delta.length() > MAX_TIPPING_ANGULAR_SPEED_DELTA {
+        delta.normalize() * MAX_TIPPING_ANGULAR_SPEED_DELTA
+    } else {
+        delta
+    };
+    Some(delta)
+}
+
+/// Два взаимно перпендикулярных орта, образующих вместе с `dir` правый
+/// базис — оси плоскости, перпендикулярной `dir` (плоскости опоры).
+fn support_plane_basis(dir: Vec3) -> (Vec3, Vec3) {
+    let helper = if dir.x.abs() < 0.9 { Vec3::X } else { Vec3::Y };
+    let u = dir.cross(helper).normalize_or_zero();
+    let v = dir.cross(u);
+    (u, v)
 }
 
 #[cfg(test)]
@@ -764,7 +945,8 @@ mod tests {
         let mut transform = Transform::from_xyz(0.0, 0.1, 0.0);
         t.body_mut().linear_velocity = Vec3::new(0.0, -3.0, 0.0);
 
-        resolve_floor_collision(&mut transform, &mut t);
+        let dt = 1.0 / 60.0;
+        resolve_floor_collision(&mut transform, &mut t, dt);
 
         // Опорная точка вытолкнута на уровень пола.
         let local_down = transform.rotation.inverse() * Vec3::NEG_Y;
@@ -822,7 +1004,7 @@ mod tests {
             }
             transform.translation += body.linear_velocity * dt;
 
-            resolve_floor_collision(&mut transform, &mut t);
+            resolve_floor_collision(&mut transform, &mut t, dt);
 
             let step_angle = prev_rotation.angle_between(transform.rotation);
             max_rotation_step = max_rotation_step.max(step_angle);
@@ -883,7 +1065,7 @@ mod tests {
                     .normalize();
             }
             transform.translation += body.linear_velocity * dt;
-            resolve_floor_collision(&mut transform, &mut t);
+            resolve_floor_collision(&mut transform, &mut t, dt);
         }
 
         assert!(
@@ -1018,6 +1200,7 @@ mod tests {
         let mut lamp = LampTovar::standard(3.0);
         let mut transform = Transform::from_xyz(0.0, 0.05, 0.0);
         lamp.body_mut().linear_velocity = Vec3::new(0.0, -3.0, 0.0);
+        let dt = 1.0 / 60.0;
 
         let local_down = transform.rotation.inverse() * Vec3::NEG_Y;
         let manifold = lamp.support_points(local_down);
@@ -1034,7 +1217,7 @@ mod tests {
             );
         }
 
-        resolve_floor_collision(&mut transform, &mut lamp);
+        resolve_floor_collision(&mut transform, &mut lamp, dt);
 
         let local_down = transform.rotation.inverse() * Vec3::NEG_Y;
         let contact = transform.transform_point(lamp.support(local_down));
@@ -1047,36 +1230,34 @@ mod tests {
 
     /// Тот же класс бага для стола: низ столешницы и низ каждой из четырёх
     /// ножек-цилиндров — тоже разные грани с нормалью `NEG_Y` на разных
-    /// высотах; манифолд контакта должен состоять из точек всех 4 ножек,
-    /// а не включать столешницу.
+    /// высотах; манифолд контакта должен состоять из точек всех 4 ножек
+    /// (по одной аналитической точке на ободе каждой — см.
+    /// `CompositeBody::support_points`), а не включать столешницу.
     #[test]
     fn table_settles_on_legs_not_tabletop() {
         use crate::table::TableTovar;
         let mut table = TableTovar::standard(8.0);
         let mut transform = Transform::from_xyz(0.0, 0.05, 0.0);
         table.body_mut().linear_velocity = Vec3::new(0.0, -3.0, 0.0);
+        let dt = 1.0 / 60.0;
 
         let local_down = transform.rotation.inverse() * Vec3::NEG_Y;
         let manifold = table.support_points(local_down);
-        // 4 ножки — цилиндры, торец каждой аппроксимирован вписанным
-        // квадратом (4 вершины) => манифолд из 4×4=16 точек, все на ножках.
-        assert!(!manifold.is_empty());
-        let leg_faces: Vec<_> = table
-            .faces()
-            .iter()
-            .filter(|f| f.name == "leg" && f.normal.dot(local_down) > 0.9)
-            .collect();
-        assert_eq!(leg_faces.len(), 4, "все 4 нижних торца ножек");
-        for v in &manifold {
-            assert!(
-                leg_faces
-                    .iter()
-                    .any(|f| f.vertices.iter().any(|fv| fv.distance(*v) < 1e-4)),
-                "точка манифолда {v:?} не принадлежит нижнему торцу ножки"
-            );
-        }
+        // 4 ножки — по одной аналитической точке опоры каждая (цилиндр
+        // не даёт 4 вершины, только опорную точку на ободе/торце).
+        assert_eq!(manifold.len(), 4, "{manifold:?}");
+        // Все точки манифолда должны быть на одной глубине (все 4 ножки
+        // одинаковой высоты) — если бы столешница попала в манифолд, её
+        // точки были бы заметно выше (менее глубоко в направлении dir).
+        let depths: Vec<f32> = manifold.iter().map(|v| v.dot(local_down)).collect();
+        let spread = depths.iter().cloned().fold(f32::MIN, f32::max)
+            - depths.iter().cloned().fold(f32::MAX, f32::min);
+        assert!(
+            spread < 1e-3,
+            "точки манифолда на разной глубине: {depths:?}"
+        );
 
-        resolve_floor_collision(&mut transform, &mut table);
+        resolve_floor_collision(&mut transform, &mut table, dt);
 
         let local_down = transform.rotation.inverse() * Vec3::NEG_Y;
         let contact = transform.transform_point(table.support(local_down));
@@ -1123,7 +1304,7 @@ mod tests {
                     .normalize();
             }
             transform.translation += body.linear_velocity * dt;
-            resolve_floor_collision(&mut transform, &mut lamp);
+            resolve_floor_collision(&mut transform, &mut lamp, dt);
 
             // Объект не должен провалиться под пол на любом кадре.
             let local_down = transform.rotation.inverse() * Vec3::NEG_Y;
@@ -1178,7 +1359,7 @@ mod tests {
                 body.angular_velocity *= (1.0 - ANGULAR_DAMPING * dt).max(0.0);
             }
             transform.translation += table.body().linear_velocity * dt;
-            resolve_floor_collision(&mut transform, &mut table);
+            resolve_floor_collision(&mut transform, &mut table, dt);
         }
         let settled_y = transform.translation.y;
 
@@ -1200,7 +1381,7 @@ mod tests {
                     .normalize();
             }
             transform.translation += body.linear_velocity * dt;
-            resolve_floor_collision(&mut transform, &mut table);
+            resolve_floor_collision(&mut transform, &mut table, dt);
         }
 
         // Вращение вокруг X не меняет сам вектор X — проверяем Y
@@ -1234,7 +1415,7 @@ mod tests {
                 body.angular_velocity *= (1.0 - ANGULAR_DAMPING * dt).max(0.0);
             }
             transform.translation += lamp.body().linear_velocity * dt;
-            resolve_floor_collision(&mut transform, &mut lamp);
+            resolve_floor_collision(&mut transform, &mut lamp, dt);
         }
 
         lamp.manipulate(ManipulateConditions::for_face_turn(Vec3::Y, 4.0));
@@ -1255,7 +1436,7 @@ mod tests {
                     .normalize();
             }
             transform.translation += body.linear_velocity * dt;
-            resolve_floor_collision(&mut transform, &mut lamp);
+            resolve_floor_collision(&mut transform, &mut lamp, dt);
         }
 
         let rotated_x = transform.rotation * Vec3::X;
@@ -1294,7 +1475,7 @@ mod tests {
                     .normalize();
             }
             transform.translation += body.linear_velocity * dt;
-            resolve_floor_collision(&mut transform, &mut lamp);
+            resolve_floor_collision(&mut transform, &mut lamp, dt);
 
             // На последних кадрах (тело уже осело) все точки манифолда
             // контакта должны быть у пола, а не только одна опора с
@@ -1374,7 +1555,7 @@ mod tests {
                 body.angular_velocity *= (1.0 - ANGULAR_DAMPING * dt).max(0.0);
             }
             transform.translation += cyl.body().linear_velocity * dt;
-            resolve_floor_collision(&mut transform, &mut cyl);
+            resolve_floor_collision(&mut transform, &mut cyl, dt);
         }
 
         cyl.manipulate(ManipulateConditions::for_face_turn(Vec3::X, 4.0));
@@ -1417,12 +1598,111 @@ mod tests {
                     .normalize();
             }
             transform.translation += body.linear_velocity * dt;
-            resolve_floor_collision(&mut transform, &mut cyl);
+            resolve_floor_collision(&mut transform, &mut cyl, dt);
         }
 
         assert!(
             cyl.body().active_manipulation.is_none(),
             "манипуляция должна была завершиться"
+        );
+    }
+
+    /// Регрессия: конверт (очень тонкий параллелограмм), упавший на
+    /// короткое ребро почти вертикально (98% от 90°), должен опрокинуться
+    /// на широкую сторону, а не остаться стоять на ребре. Раньше
+    /// фиксированный допуск на «плоский покой» (FLAT_REST_MIN_COS ~15°)
+    /// принимал любую грань, отклонённую от вертикали меньше чем на 15°,
+    /// за устойчивую опору и обнулял угловую скорость — но для тела
+    /// толщиной 1e-3 против ширины ~1 устойчивое стояние на ребре
+    /// физически возможно только в исчезающе узком диапазоне углов.
+    /// Гравитационный опрокидывающий момент (см.
+    /// `tipping_angular_acceleration`) даёт вращение, когда центр масс не
+    /// проецируется на опору, независимо от того, насколько «вертикальна»
+    /// сама грань.
+    #[test]
+    fn thin_konvert_tips_over_from_edge_instead_of_balancing() {
+        let mut t = ParallelogramTovar::new(Vec2::new(1.4, 0.0), Vec2::new(0.5, 0.9), 1e-3, 0.1);
+        // Наклон вокруг Z — узкая короткая грань (edge_b) почти вертикальна.
+        let mut transform = Transform::from_xyz(0.0, 0.5, 0.0)
+            .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2 * 0.98));
+
+        let dt = 1.0 / 60.0;
+        for _ in 0..150 {
+            t.body_mut().linear_velocity += Vec3::NEG_Y * GRAVITY * dt;
+            {
+                let body = t.body_mut();
+                body.linear_velocity *= (1.0 - LINEAR_DAMPING * dt).max(0.0);
+                body.angular_velocity *= (1.0 - ANGULAR_DAMPING * dt).max(0.0);
+            }
+            let body = t.body();
+            if body.angular_velocity.length_squared() > 1e-10 {
+                transform.rotation = (Quat::from_scaled_axis(body.angular_velocity * dt)
+                    * transform.rotation)
+                    .normalize();
+            }
+            transform.translation += body.linear_velocity * dt;
+            resolve_floor_collision(&mut transform, &mut t, dt);
+        }
+
+        // "Ребром вниз" нормаль широкой стороны (front, локальная Z)
+        // горизонтальна; опрокинувшись, конверт лежит плашмя, и её
+        // мировая Y-компонента близка к ±1.
+        let world_front_normal = transform.rotation * Vec3::Z;
+        assert!(
+            world_front_normal.y.abs() > 0.9,
+            "конверт не опрокинулся с ребра на широкую сторону: normal={world_front_normal:?}"
+        );
+    }
+
+    /// Регрессия: стол, падающий под неровным углом (не идеально на бок и
+    /// не на ножки), не должен ни проваливаться сквозь пол, ни
+    /// «выстреливать» вверх — раньше манифолд контакта у составных тел
+    /// собирался без аналитических точек примитивов и без фильтрации по
+    /// глубине, из-за чего его состав менялся почти произвольно между
+    /// кадрами и impulse-solve давал то резкое выталкивание, то неверно
+    /// распределённый импульс.
+    #[test]
+    fn table_falling_at_odd_angle_settles_without_explosive_bounce() {
+        use crate::table::TableTovar;
+        let mut table = TableTovar::standard(8.0);
+        let mut transform = Transform::from_xyz(0.0, 0.9, 0.0).with_rotation(
+            Quat::from_rotation_z(std::f32::consts::FRAC_PI_2 * 0.9) * Quat::from_rotation_x(0.15),
+        );
+
+        let dt = 1.0 / 60.0;
+        let mut max_y = f32::MIN;
+        for _ in 0..180 {
+            table.body_mut().linear_velocity += Vec3::NEG_Y * GRAVITY * dt;
+            {
+                let body = table.body_mut();
+                body.linear_velocity *= (1.0 - LINEAR_DAMPING * dt).max(0.0);
+                body.angular_velocity *= (1.0 - ANGULAR_DAMPING * dt).max(0.0);
+            }
+            let body = table.body();
+            if body.angular_velocity.length_squared() > 1e-10 {
+                transform.rotation = (Quat::from_scaled_axis(body.angular_velocity * dt)
+                    * transform.rotation)
+                    .normalize();
+            }
+            transform.translation += body.linear_velocity * dt;
+            resolve_floor_collision(&mut transform, &mut table, dt);
+
+            let local_down = transform.rotation.inverse() * Vec3::NEG_Y;
+            let contact = transform.transform_point(table.support(local_down));
+            assert!(
+                contact.y >= FLOOR_Y - 1e-2,
+                "стол провалился сквозь пол: contact.y={}",
+                contact.y
+            );
+            max_y = max_y.max(transform.translation.y);
+        }
+
+        // Стол начал падение с translation.y=0.9; после оседания он не
+        // должен когда-либо подскочить заметно выше начальной высоты —
+        // это и был бы симптом «выталкивания с силой».
+        assert!(
+            max_y < 1.0,
+            "стол подскочил выше начальной высоты падения: max_y={max_y}"
         );
     }
 }

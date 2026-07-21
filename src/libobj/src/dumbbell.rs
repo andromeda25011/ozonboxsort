@@ -176,6 +176,10 @@ impl Tovar for DumbbellTovar {
         self.shape.support(dir)
     }
 
+    fn support_points(&self, dir: Vec3) -> Vec<Vec3> {
+        self.shape.support_points(dir)
+    }
+
     fn body(&self) -> &RigidBody {
         &self.body
     }
