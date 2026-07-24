@@ -1,0 +1,233 @@
+//! Товар-упаковка банок: блок 2×3 одинаковых банок-цилиндров, стянутых
+//! термоплёнкой.
+//!
+//! ```text
+//!   ⌀ ⌀ ⌀      ← вид сверху: 2 ряда по 3 банки,
+//!   ⌀ ⌀ ⌀        соседние банки касаются боками
+//! ```
+//!
+//! Первый товар с шестью независимыми опорами: стоя упаковка опирается
+//! на пол ободами нижних торцов всех шести банок сразу (см.
+//! [`crate::composite::CompositeBody::support_points`]), а упав на бок —
+//! на образующие крайнего ряда. Масса делится поровну (объёмы банок
+//! равны), момент инерции — с переносом по теореме Штейнера: банки
+//! далеко от общего центра, поэтому упаковка заметно «неохотнее»
+//! вращается, чем одна банка той же массы.
+//!
+//! Размещение штрих-кода: наклейка клеится на плёнку поверх **верхнего
+//! торца случайной банки** — плоский круг, код гарантированно читается,
+//! пока упаковка стоит. Бока для кода не годятся: банки в блоке заслоняют
+//! друг друга, а на крайних код легко оказывается «внутрь» блока.
+
+use bevy::prelude::*;
+
+use crate::composite::{barcode_sticker_parts, cap_barcode_placement, CompositeBody, Primitive};
+use crate::rng;
+use crate::tovar::{Barcode, Face, RigidBody, Tovar};
+
+/// Банок в ряду (по Z) и рядов (по X).
+const COLS: usize = 3;
+const ROWS: usize = 2;
+
+/// Товар-упаковка банок. Центр масс — в начале локальных координат.
+#[derive(Component)]
+pub struct CanPackTovar {
+    shape: CompositeBody,
+    barcode: Barcode,
+    body: RigidBody,
+}
+
+impl CanPackTovar {
+    /// `can_radius`/`can_height` — одна банка (ось — Y), `mass` — общая
+    /// масса блока [`ROWS`]×[`COLS`]; соседние банки касаются боками.
+    pub fn new(can_radius: f32, can_height: f32, mass: f32) -> Self {
+        let mut parts: Vec<(Primitive, &'static str)> = Vec::with_capacity(ROWS * COLS);
+        for row in 0..ROWS {
+            for col in 0..COLS {
+                let x = (row as f32 - (ROWS as f32 - 1.0) / 2.0) * can_radius * 2.0;
+                let z = (col as f32 - (COLS as f32 - 1.0) / 2.0) * can_radius * 2.0;
+                parts.push((
+                    Primitive::Cylinder {
+                        center: Vec3::new(x, can_height / 2.0, z),
+                        radius: can_radius,
+                        height: can_height,
+                    },
+                    "can",
+                ));
+            }
+        }
+
+        let shape = CompositeBody::new(mass, parts);
+        let barcode = can_top_barcode(&shape);
+        Self {
+            shape,
+            barcode,
+            body: RigidBody::default(),
+        }
+    }
+
+    /// Упаковка стандартных пропорций.
+    pub fn standard(mass: f32) -> Self {
+        Self::new(0.12, 0.32, mass)
+    }
+
+    /// Создаёт сущность с визуальным представлением из примитивов Bevy.
+    pub fn spawn(
+        self,
+        commands: &mut Commands,
+        meshes: &mut Assets<Mesh>,
+        materials: &mut Assets<StandardMaterial>,
+        transform: Transform,
+    ) -> Entity {
+        let material = materials.add(StandardMaterial {
+            base_color: Color::srgb(0.72, 0.74, 0.76), // алюминий под плёнкой
+            perceptual_roughness: 0.45,
+            metallic: 0.6,
+            ..default()
+        });
+
+        let parts = self.shape.visual_parts(meshes, &material);
+        // Торец — плоская грань: тангенс вдоль её первого ребра.
+        let face = &self.shape.faces()[self.barcode.face_index];
+        let tangent = (face.vertices[1] - face.vertices[0]).normalize();
+        let sticker_parts = barcode_sticker_parts(meshes, materials, &self.barcode, tangent);
+
+        let root = commands
+            .spawn((self, transform, Visibility::default()))
+            .id();
+        commands.entity(root).with_children(|parent| {
+            for part in parts {
+                parent.spawn(part);
+            }
+            for part in sticker_parts {
+                parent.spawn(part);
+            }
+        });
+        root
+    }
+}
+
+/// Штрих-код упаковки: верхний торец случайной банки. У цилиндра первая
+/// грань — верхний торец (см. `Primitive::faces`).
+fn can_top_barcode(shape: &CompositeBody) -> Barcode {
+    let index = rng::range_usize(shape.primitives().len());
+    let (
+        Primitive::Cylinder {
+            center,
+            radius,
+            height,
+        },
+        _,
+    ) = &shape.primitives()[index]
+    else {
+        unreachable!("все примитивы упаковки — банки-цилиндры");
+    };
+    let cap_center = *center + Vec3::Y * (height / 2.0);
+    let (local_position, size) = cap_barcode_placement(cap_center, *radius);
+    Barcode {
+        face_index: shape.face_range(index).start,
+        local_position,
+        size,
+        normal: Vec3::Y,
+        damage: 0.0,
+        code: crate::tovar::random_barcode_value(),
+    }
+}
+
+impl Tovar for CanPackTovar {
+    fn faces(&self) -> &[Face] {
+        self.shape.faces()
+    }
+
+    fn barcode(&self) -> &Barcode {
+        &self.barcode
+    }
+
+    fn barcode_mut(&mut self) -> &mut Barcode {
+        &mut self.barcode
+    }
+
+    fn mass(&self) -> f32 {
+        self.shape.mass()
+    }
+
+    fn moment_of_inertia(&self, axis: Vec3) -> f32 {
+        self.shape.moment_of_inertia(axis)
+    }
+
+    fn support(&self, dir: Vec3) -> Vec3 {
+        self.shape.support(dir)
+    }
+
+    fn support_points(&self, dir: Vec3) -> Vec<Vec3> {
+        self.shape.support_points(dir)
+    }
+
+    fn body(&self) -> &RigidBody {
+        &self.body
+    }
+
+    fn body_mut(&mut self) -> &mut RigidBody {
+        &mut self.body
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> CanPackTovar {
+        CanPackTovar::standard(3.0)
+    }
+
+    #[test]
+    fn barcode_on_top_cap_of_some_can() {
+        rng::reseed(33);
+        for _ in 0..100 {
+            let pack = sample();
+            let barcode = pack.barcode();
+            let face = &pack.faces()[barcode.face_index];
+            assert_eq!(face.name, "can");
+            assert!((barcode.normal - Vec3::Y).length() < 1e-6);
+            // На уровне верхних торцов (блок симметричен, центр масс в
+            // нуле — торцы на половине высоты банки).
+            assert!((barcode.local_position.y - 0.16).abs() < 1e-4);
+            // Наклейка целиком внутри круга какой-то банки.
+            let inside_some_can = pack.shape.primitives().iter().any(|(p, _)| {
+                let c = p.center();
+                let d = Vec2::new(
+                    barcode.local_position.x - c.x,
+                    barcode.local_position.z - c.z,
+                )
+                .length();
+                d + barcode.size.length() / 2.0 <= 0.12 + 1e-4
+            });
+            assert!(inside_some_can, "{:?}", barcode.local_position);
+        }
+    }
+
+    #[test]
+    fn standing_pack_rests_on_all_six_cans() {
+        let pack = sample();
+        let manifold = pack.support_points(Vec3::NEG_Y);
+        // 6 банок × 4 точки обода нижнего торца каждой.
+        assert_eq!(manifold.len(), 24, "{manifold:?}");
+        // Все точки на одной глубине — банки одинаковой высоты.
+        let depths: Vec<f32> = manifold.iter().map(|v| v.y).collect();
+        let spread = depths.iter().cloned().fold(f32::MIN, f32::max)
+            - depths.iter().cloned().fold(f32::MAX, f32::min);
+        assert!(spread < 1e-4, "{depths:?}");
+    }
+
+    #[test]
+    fn support_spans_grid_dimensions() {
+        let pack = sample();
+        // По X — 2 ряда: край крайней банки на 2·r от центра.
+        assert!((pack.support(Vec3::X).x - 0.24).abs() < 1e-4);
+        // По Z — 3 банки: 2·r (центр крайней) + r (её бок).
+        assert!((pack.support(Vec3::Z).z - 0.36).abs() < 1e-4);
+        // По высоте — банка.
+        let height = pack.support(Vec3::Y).y - pack.support(Vec3::NEG_Y).y;
+        assert!((height - 0.32).abs() < 1e-4, "{height}");
+    }
+}

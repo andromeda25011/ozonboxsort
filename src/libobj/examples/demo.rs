@@ -1,5 +1,6 @@
 //! Демо: товары из примитивов Bevy — простые (параллелограмм, цилиндр)
-//! и составные (лампа, стол, гантель). Объекты падают под гравитацией
+//! и составные (лампа, стол, гантель, кастрюля, тубус, упаковка банок,
+//! сборная посылка, канистра). Объекты падают под гравитацией
 //! и сталкиваются с полом по импульсной формуле твёрдого тела.
 //!
 //! Управление:
@@ -16,9 +17,9 @@
 use bevy::ecs::component::Mutable;
 use bevy::prelude::*;
 use libobj::{
-    CylinderFactory, CylinderTovar, DumbbellTovar, LampTovar, ManipulateConditions,
-    ParallelogramFactory, ParallelogramTovar, ScanError, TableTovar, Tovar, TovarFactory,
-    TovarKind, TovarPhysicsPlugin,
+    BundleTovar, CanPackTovar, CanisterTovar, CylinderFactory, CylinderTovar, DumbbellTovar,
+    LampTovar, ManipulateConditions, ParallelogramFactory, ParallelogramTovar, PotTovar,
+    ScanError, TableTovar, Tovar, TovarFactory, TovarKind, TovarPhysicsPlugin, TubusTovar,
 };
 
 fn main() {
@@ -29,6 +30,11 @@ fn main() {
         .add_plugins(TovarPhysicsPlugin::<LampTovar>::default())
         .add_plugins(TovarPhysicsPlugin::<TableTovar>::default())
         .add_plugins(TovarPhysicsPlugin::<DumbbellTovar>::default())
+        .add_plugins(TovarPhysicsPlugin::<PotTovar>::default())
+        .add_plugins(TovarPhysicsPlugin::<TubusTovar>::default())
+        .add_plugins(TovarPhysicsPlugin::<CanPackTovar>::default())
+        .add_plugins(TovarPhysicsPlugin::<BundleTovar>::default())
+        .add_plugins(TovarPhysicsPlugin::<CanisterTovar>::default())
         .add_systems(Startup, setup)
         .add_systems(
             Update,
@@ -38,6 +44,11 @@ fn main() {
                 keyboard_control::<LampTovar>,
                 keyboard_control::<TableTovar>,
                 keyboard_control::<DumbbellTovar>,
+                keyboard_control::<PotTovar>,
+                keyboard_control::<TubusTovar>,
+                keyboard_control::<CanPackTovar>,
+                keyboard_control::<BundleTovar>,
+                keyboard_control::<CanisterTovar>,
             ),
         )
         .run();
@@ -125,6 +136,39 @@ fn setup(
         &mut meshes,
         &mut materials,
         Transform::from_xyz(5.5, 1.5, 0.0),
+    );
+
+    // Второй ряд (ближе к камере): формы-посылки — кастрюля, тубус,
+    // упаковка банок, сборная посылка, канистра.
+    PotTovar::standard(2.5).spawn(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        Transform::from_xyz(-4.4, 1.5, 2.5),
+    );
+    TubusTovar::standard(0.8).spawn(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        Transform::from_xyz(-2.2, 1.5, 2.5),
+    );
+    CanPackTovar::standard(3.0).spawn(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        Transform::from_xyz(0.0, 1.5, 2.5),
+    );
+    BundleTovar::standard(4.0).spawn(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        Transform::from_xyz(2.2, 1.5, 2.5),
+    );
+    CanisterTovar::standard(3.5).spawn(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        Transform::from_xyz(4.4, 1.5, 2.5),
     );
 
     // Подсказка на экране.

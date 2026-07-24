@@ -24,8 +24,11 @@ use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::math::primitives::{Cuboid, Cylinder, Rectangle as RectPrimitive};
 use bevy::prelude::*;
 
+use crate::cylinder::MAX_BARCODE_ARC;
 use crate::rng;
-use crate::tovar::{Barcode, Face, COMPOSITE_CONTACT_DEPTH_EPSILON, FLAT_REST_MIN_COS};
+use crate::tovar::{
+    random_barcode_value, Barcode, Face, COMPOSITE_CONTACT_DEPTH_EPSILON, FLAT_REST_MIN_COS,
+};
 
 /// Число сегментов аппроксимации боковой поверхности цилиндра-примитива.
 const SEGMENTS: usize = 16;
@@ -128,11 +131,17 @@ impl Primitive {
     ///   грани одновременно, но узкая боковая грань тонкого кубоида
     ///   (например, столешница на боку), развёрнутая «с ребра», не даёт
     ///   4 точки настоящего контакта — только одна аналитическая вершина;
-    /// - цилиндр — одна аналитическая точка на ободе ([`Self::support`]):
-    ///   лёжа на боку, он касается пола линией по образующей, для которой
-    ///   одной точки достаточно (вращение вокруг этой линии не выводит
-    ///   тело из контакта — это каток, а не что-то, что должно «лежать
-    ///   плашмя» несколькими точками сразу).
+    /// - цилиндр, стоящий на торце (`dir` почти вдоль оси,
+    ///   [`FLAT_REST_MIN_COS`]) — 4 точки обода этого торца: тело
+    ///   действительно лежит плоским кругом, и манифолд из одной
+    ///   центральной точки не давал бы ни проверки опрокидывания, ни
+    ///   клэмпа покоя (обоим нужно ≥2 точек) — вертикально стоящая
+    ///   гантель мелко дрожала бы от невязки импульсов;
+    /// - иначе цилиндр — одна аналитическая точка на ободе
+    ///   ([`Self::support`]): лёжа на боку, он касается пола линией по
+    ///   образующей, для которой одной точки достаточно (вращение вокруг
+    ///   этой линии не выводит тело из контакта — это каток, а не что-то,
+    ///   что должно «лежать плашмя» несколькими точками сразу).
     pub fn support_points(&self, dir: Vec3) -> Vec<Vec3> {
         match self {
             Primitive::Cuboid { center, half } => {
@@ -167,7 +176,24 @@ impl Primitive {
                     base - u * hu - v * hv,
                 ]
             }
-            Primitive::Cylinder { .. } => vec![self.support(dir)],
+            Primitive::Cylinder {
+                center,
+                radius,
+                height,
+            } => {
+                if dir.y.abs() < FLAT_REST_MIN_COS {
+                    // На боку/ребре обода — точечный (линейный) контакт.
+                    return vec![self.support(dir)];
+                }
+                // Стоит на торце: манифолд — 4 точки обода этого торца.
+                let cap = *center + Vec3::Y * (height / 2.0 * dir.y.signum());
+                vec![
+                    cap + Vec3::X * *radius,
+                    cap - Vec3::X * *radius,
+                    cap + Vec3::Z * *radius,
+                    cap - Vec3::Z * *radius,
+                ]
+            }
         }
     }
 
@@ -410,6 +436,42 @@ pub(crate) fn cap_barcode_placement(cap_center: Vec3, radius: f32) -> (Vec3, Vec
         cap_center + Vec3::new(d * phi.cos(), 0.0, d * phi.sin()),
         size,
     )
+}
+
+/// Штрих-код на боку цилиндра-примитива составного тела (`primitive_index`
+/// в [`CompositeBody::primitives`]): дуга наклейки ограничена
+/// [`MAX_BARCODE_ARC`] — сильнее изогнутый код не считывается, — а по
+/// высоте наклейка целиком на боковой поверхности с отступами. `angle` —
+/// угол на окружности (радианы, отсчёт как у сегментов граней);
+/// вызывающий код выбирает его сам, потому что у формы могут быть
+/// «запретные» дуги (например, ручки кастрюли).
+pub(crate) fn cylinder_side_barcode(
+    shape: &CompositeBody,
+    primitive_index: usize,
+    angle: f32,
+) -> Barcode {
+    let (primitive, _) = &shape.primitives()[primitive_index];
+    let Primitive::Cylinder {
+        center,
+        radius,
+        height,
+    } = primitive
+    else {
+        panic!("cylinder_side_barcode: примитив {primitive_index} не цилиндр");
+    };
+    let sticker_h = height * 0.5;
+    let y_half = (height / 2.0 - sticker_h / 2.0 - 0.05 * height).max(0.0);
+    let y = rng::range_f32(-y_half, y_half);
+    let angle = angle.rem_euclid(TAU);
+    let segment = ((angle / TAU * SEGMENTS as f32) as usize).min(SEGMENTS - 1);
+    Barcode {
+        face_index: shape.face_range(primitive_index).start + 2 + segment,
+        local_position: *center + Vec3::new(radius * angle.cos(), y, radius * angle.sin()),
+        size: Vec2::new(radius * MAX_BARCODE_ARC, sticker_h),
+        normal: Vec3::new(angle.cos(), 0.0, angle.sin()),
+        damage: 0.0,
+        code: random_barcode_value(),
+    }
 }
 
 /// Наклейка штрих-кода как визуальный бандл: меш, материал, трансформ и

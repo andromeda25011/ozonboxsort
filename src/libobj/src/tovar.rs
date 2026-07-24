@@ -709,7 +709,8 @@ pub(crate) fn resolve_floor_collision<T: Tovar>(transform: &mut Transform, tovar
     // мог целиком остановиться на этом ребре: контактные импульсы гасят
     // угловую скорость до нуля независимо от того, устойчиво ли это
     // положение — единственный источник вращения в системе.
-    let tipping = tipping_angular_acceleration(&contact_points, local_down, tovar, dt);
+    let tipping =
+        tipping_angular_acceleration(&contact_points, local_down, transform.rotation, tovar, dt);
     if let Some(delta) = tipping {
         tovar.body_mut().angular_velocity += delta;
     }
@@ -741,7 +742,12 @@ pub(crate) fn resolve_floor_collision<T: Tovar>(transform: &mut Transform, tovar
 
             let rxn = r.cross(normal);
             let (angular_term, inertia) = if rxn.length_squared() > 1e-10 {
-                let inertia = tovar.moment_of_inertia(rxn.normalize());
+                // Ось rxn — в мировых координатах, а тензор инерции всех
+                // тел — диагональный в локальных: ось переводится в
+                // локальную систему поворотом тела, иначе для повёрнутого
+                // тела инерция берётся вокруг не той оси.
+                let axis_local = transform.rotation.inverse() * rxn.normalize();
+                let inertia = tovar.moment_of_inertia(axis_local);
                 (((rxn / inertia).cross(r)).dot(normal), inertia)
             } else {
                 (0.0, 1.0)
@@ -810,6 +816,7 @@ pub(crate) fn resolve_floor_collision<T: Tovar>(transform: &mut Transform, tovar
 fn tipping_angular_acceleration<T: Tovar>(
     contact_points: &[Vec3],
     local_down: Vec3,
+    rotation: Quat,
     tovar: &T,
     dt: f32,
 ) -> Option<Vec3> {
@@ -902,18 +909,28 @@ fn tipping_angular_acceleration<T: Tovar>(
         return None;
     }
 
-    // Плечо (локальные координаты, лежит в плоскости опоры — компонента
-    // вдоль local_down нулевая) от края опоры до центра масс, и момент
-    // τ = r × F относительно этого края: сила тяжести действует в центре
-    // масс, значит момент относительно точки опоры равен смещению центра
-    // масс от этой точки, помноженному на вес F = mass·g.
-    let r = -((closest_on_edge.x - com_2d.x) * u + (closest_on_edge.y - com_2d.y) * v);
+    // Плечо от края опоры до центра масс: считается в локальных
+    // координатах (лежит в плоскости опоры — компонента вдоль local_down
+    // нулевая), затем переводится поворотом тела в мировые — сила тяжести
+    // мировая, и приращение угловой скорости тоже прикладывается к
+    // мировой ω, поэтому векторное произведение обязано считаться в одной
+    // системе. Плоскость опоры перпендикулярна local_down, значит после
+    // поворота плечо горизонтально в мире — ровно горизонтальное смещение
+    // центра масс от края опоры. Момент τ = r × F относительно края:
+    // сила тяжести действует в центре масс, значит момент относительно
+    // точки опоры равен смещению центра масс от этой точки, помноженному
+    // на вес F = mass·g.
+    let r_local = -((closest_on_edge.x - com_2d.x) * u + (closest_on_edge.y - com_2d.y) * v);
+    let r = rotation * r_local;
     let weight = Vec3::NEG_Y * GRAVITY * tovar.mass();
     let torque = r.cross(weight);
     if torque.length_squared() < 1e-12 {
         return None;
     }
-    let inertia = tovar.moment_of_inertia(torque.normalize()).max(1e-6);
+    // Ось момента — мировая; тензор инерции локальный, ось переводится.
+    let inertia = tovar
+        .moment_of_inertia(rotation.inverse() * torque.normalize())
+        .max(1e-6);
     let delta = torque / inertia * dt;
     let delta = if delta.length() > MAX_TIPPING_ANGULAR_SPEED_DELTA {
         delta.normalize() * MAX_TIPPING_ANGULAR_SPEED_DELTA
@@ -1231,7 +1248,7 @@ mod tests {
     /// Тот же класс бага для стола: низ столешницы и низ каждой из четырёх
     /// ножек-цилиндров — тоже разные грани с нормалью `NEG_Y` на разных
     /// высотах; манифолд контакта должен состоять из точек всех 4 ножек
-    /// (по одной аналитической точке на ободе каждой — см.
+    /// (по 4 точки обода нижнего торца каждой — см.
     /// `CompositeBody::support_points`), а не включать столешницу.
     #[test]
     fn table_settles_on_legs_not_tabletop() {
@@ -1243,9 +1260,8 @@ mod tests {
 
         let local_down = transform.rotation.inverse() * Vec3::NEG_Y;
         let manifold = table.support_points(local_down);
-        // 4 ножки — по одной аналитической точке опоры каждая (цилиндр
-        // не даёт 4 вершины, только опорную точку на ободе/торце).
-        assert_eq!(manifold.len(), 4, "{manifold:?}");
+        // 4 ножки, каждая стоит на торце — по 4 точки обода торца.
+        assert_eq!(manifold.len(), 16, "{manifold:?}");
         // Все точки манифолда должны быть на одной глубине (все 4 ножки
         // одинаковой высоты) — если бы столешница попала в манифолд, её
         // точки были бы заметно выше (менее глубоко в направлении dir).

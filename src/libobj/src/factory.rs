@@ -13,12 +13,17 @@
 use bevy::ecs::component::Mutable;
 use bevy::prelude::*;
 
+use crate::bundle::BundleTovar;
+use crate::canister::CanisterTovar;
+use crate::canpack::CanPackTovar;
 use crate::cylinder::CylinderTovar;
 use crate::dumbbell::DumbbellTovar;
 use crate::lamp::LampTovar;
 use crate::parallelogram::ParallelogramTovar;
+use crate::pot::PotTovar;
 use crate::table::TableTovar;
 use crate::tovar::Tovar;
+use crate::tubus::TubusTovar;
 
 /// Вид создаваемого объекта.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -146,12 +151,27 @@ pub enum TovarShape {
     Table,
     /// Гантель ([`DumbbellTovar`]): гриф и два диска.
     Dumbbell,
+    /// Кастрюля ([`PotTovar`]): корпус-цилиндр и две ручки.
+    Pot,
+    /// Тубус ([`TubusTovar`]): корпус и две заглушки на торцах.
+    Tubus,
+    /// Упаковка банок ([`CanPackTovar`]): блок 2×3 банок в термоплёнке.
+    CanPack,
+    /// Сборная посылка ([`BundleTovar`]): две стянутые вместе коробки.
+    Bundle,
+    /// Канистра ([`CanisterTovar`]): корпус и горлышко с крышкой.
+    Canister,
 }
 
 /// Массы составных товаров по умолчанию, кг.
 const LAMP_MASS: f32 = 3.0;
 const TABLE_MASS: f32 = 8.0;
 const DUMBBELL_MASS: f32 = 5.0;
+const POT_MASS: f32 = 2.5;
+const TUBUS_MASS: f32 = 0.8;
+const CAN_PACK_MASS: f32 = 3.0;
+const BUNDLE_MASS: f32 = 4.0;
+const CANISTER_MASS: f32 = 3.5;
 
 /// Параметризованный фабричный метод: первым аргументом принимает вид
 /// объекта — элемент перечисления [`TovarShape`], остальными — параметры
@@ -177,7 +197,16 @@ const DUMBBELL_MASS: f32 = 5.0;
 /// - [`TovarShape::Table`]: `[top_half.x, top_half.y, top_half.z,
 ///   leg_radius, leg_height, mass]`;
 /// - [`TovarShape::Dumbbell`]: `[bar_radius, bar_length, disc_radius,
-///   disc_thickness, mass]`.
+///   disc_thickness, mass]`;
+/// - [`TovarShape::Pot`]: `[body_radius, body_height, handle_half.x,
+///   handle_half.y, handle_half.z, mass]`;
+/// - [`TovarShape::Tubus`]: `[body_radius, body_length, cap_radius,
+///   cap_thickness, mass]`;
+/// - [`TovarShape::CanPack`]: `[can_radius, can_height, mass]`;
+/// - [`TovarShape::Bundle`]: `[big_half.x, big_half.y, big_half.z,
+///   small_half.x, small_half.y, small_half.z, offset.x, offset.z, mass]`;
+/// - [`TovarShape::Canister`]: `[body_half.x, body_half.y, body_half.z,
+///   neck_radius, neck_height, mass]`.
 pub fn create_tovar(shape: TovarShape, params: &[f32]) -> Box<dyn Tovar> {
     let expected = match shape {
         TovarShape::Korobka | TovarShape::Konvert => 6,
@@ -185,6 +214,11 @@ pub fn create_tovar(shape: TovarShape, params: &[f32]) -> Box<dyn Tovar> {
         TovarShape::Lamp => 9,
         TovarShape::Table => 6,
         TovarShape::Dumbbell => 5,
+        TovarShape::Pot => 6,
+        TovarShape::Tubus => 5,
+        TovarShape::CanPack => 3,
+        TovarShape::Bundle => 9,
+        TovarShape::Canister => 6,
     };
     assert!(
         params.len() <= expected,
@@ -239,6 +273,36 @@ pub fn create_tovar(shape: TovarShape, params: &[f32]) -> Box<dyn Tovar> {
             p(2, 0.28),
             p(3, 0.12),
             p(4, DUMBBELL_MASS),
+        )),
+        TovarShape::Pot => Box::new(PotTovar::new(
+            p(0, 0.35),
+            p(1, 0.4),
+            Vec3::new(p(2, 0.08), p(3, 0.03), p(4, 0.12)),
+            p(5, POT_MASS),
+        )),
+        TovarShape::Tubus => Box::new(TubusTovar::new(
+            p(0, 0.12),
+            p(1, 0.9),
+            p(2, 0.16),
+            p(3, 0.06),
+            p(4, TUBUS_MASS),
+        )),
+        TovarShape::CanPack => Box::new(CanPackTovar::new(
+            p(0, 0.12),
+            p(1, 0.32),
+            p(2, CAN_PACK_MASS),
+        )),
+        TovarShape::Bundle => Box::new(BundleTovar::new(
+            Vec3::new(p(0, 0.5), p(1, 0.22), p(2, 0.35)),
+            Vec3::new(p(3, 0.28), p(4, 0.16), p(5, 0.22)),
+            Vec2::new(p(6, 0.15), p(7, 0.0)),
+            p(8, BUNDLE_MASS),
+        )),
+        TovarShape::Canister => Box::new(CanisterTovar::new(
+            Vec3::new(p(0, 0.32), p(1, 0.4), p(2, 0.2)),
+            p(3, 0.07),
+            p(4, 0.12),
+            p(5, CANISTER_MASS),
         )),
     }
 }
@@ -321,6 +385,11 @@ mod tests {
             TovarShape::Lamp,
             TovarShape::Table,
             TovarShape::Dumbbell,
+            TovarShape::Pot,
+            TovarShape::Tubus,
+            TovarShape::CanPack,
+            TovarShape::Bundle,
+            TovarShape::Canister,
         ];
         for shape in shapes {
             let tovar = create_tovar(shape, &[]);
