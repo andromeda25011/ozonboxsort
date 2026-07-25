@@ -23,6 +23,11 @@
 
 Интерактивный вид — честно масштабированная визуализация с той же топологией и пропорциями; количественные цифры (100 000/ч) валидируются headless-прогоном `bench`.
 
+<!-- TODO: формулировка выше станет фактом только после
+     доведения индакшна demo-карты до ~100k/ч (doc/INDUCTION_RESCALE_SPEC.md). Сейчас
+     bench --scale analytics даёт ~1.2–1.3 тыс. тов/ч — честное описание в
+     doc/SCALE_AND_THROUGHPUT.md. После масштабирования удалить этот комментарий. -->
+
 ---
 
 ## Запуск
@@ -227,7 +232,7 @@ Rust — собственное программное решение, разр�
 - [`doc/VIDEO_SCRIPT.md`](doc/VIDEO_SCRIPT.md) — сценарий 7-минутного демо-видео.
 - [`doc/RUN.md`](doc/RUN.md) — порядок воспроизводимой проверки · [`Dockerfile`](Dockerfile).
 - [`doc/figures/`](doc/figures/) — графики метрик · [`analytics/plot_metrics.py`](analytics/plot_metrics.py) — их генератор из CSV.
-- [`presentation/`](presentation/) — видеодемонстрация (done.mp4 / plan.mp4).
+- [`presentation/`](presentation/) — видео о ходе работ: done.mp4 («что сделано», ~2:23) и plan.mp4 («план», ~2:31). **Обязательная видеодемонстрация работы модели (≤7 мин)** записывается по сценарию [`doc/VIDEO_SCRIPT.md`](doc/VIDEO_SCRIPT.md) и будет добавлена в этот каталог.
 
 ---
 
