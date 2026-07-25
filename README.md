@@ -96,7 +96,7 @@ docker run --rm -v "$PWD/out:/out" ozonboxsort
 
 **Зависимости.**
 
-- **Rust 1.83** (`FROM rust:1.83-slim-bookworm`), все крейты запиннены в `Cargo.lock`.
+- **Rust 1.97** (`FROM rust:1.97-slim-bookworm`; минимум для Bevy 0.17 — rustc 1.88), все крейты запиннены в `Cargo.lock`.
 - Системные библиотеки для **сборки GUI**: `pkg-config`, `libasound2-dev` (ALSA), `libudev-dev`, `libx11-dev` — Bevy линкуется с ними даже в headless-бинаре.
 - В **рантайме** headless-бинарю нужны только `libasound2` и `libudev1` (не `-dev`), `libgcc-s1`, `ca-certificates`; дисплей/GPU не требуются.
 

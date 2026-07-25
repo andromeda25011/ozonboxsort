@@ -2,10 +2,11 @@
 #
 # Reproducible build for ozonboxsort (Rust + Bevy sorting-center DES).
 #
-# Rust is NOT on the organizers' allowed-tools list, but Docker IS — so the
-# canonical, verifiable way to build and run this self-developed solution is
-# this image. Toolchain and all dependency versions are pinned (Cargo.lock),
-# so the build is deterministic given network access at build time.
+# Rust is NOT on the organizers' allowed-tools list, but Docker IS — this image
+# is the self-contained, reproducible way to build and run the solution without
+# a Rust toolchain on the reviewer's side. Toolchain and all dependency versions
+# are pinned (Cargo.lock), so the build is deterministic given network access at
+# build time.
 #
 # One command from the repo root:
 #   mkdir -p out
@@ -16,7 +17,9 @@
 # ---------------------------------------------------------------------------
 # Stage 1: build the release binary.
 # ---------------------------------------------------------------------------
-FROM rust:1.83-slim-bookworm AS build
+# Bevy 0.17 (edition 2024) requires rustc >= 1.88; pin the exact toolchain the
+# project is built and tested with locally.
+FROM rust:1.97-slim-bookworm AS build
 
 # Bevy links against ALSA (audio), libudev (input/device enumeration) and X11
 # even in the single statically-configured binary, so its build scripts need
