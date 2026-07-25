@@ -20,11 +20,15 @@
 use std::f32::consts::{PI, TAU};
 use std::ops::Range;
 
+use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::math::primitives::{Cuboid, Cylinder, Rectangle as RectPrimitive};
 use bevy::prelude::*;
 
+use crate::cylinder::MAX_BARCODE_ARC;
 use crate::rng;
-use crate::tovar::{Barcode, Face};
+use crate::tovar::{
+    random_barcode_value, Barcode, Face, COMPOSITE_CONTACT_DEPTH_EPSILON, FLAT_REST_MIN_COS,
+};
 
 /// Число сегментов аппроксимации боковой поверхности цилиндра-примитива.
 const SEGMENTS: usize = 16;
@@ -117,6 +121,82 @@ impl Primitive {
         }
     }
 
+    /// Все опорные точки примитива в направлении `dir` — не одна вершина,
+    /// а полный контактный манифолд этого примитива, если он способен
+    /// коснуться пола не одной точкой:
+    /// - кубоид — все 4 угла его самой глубокой грани (та, чья нормаль
+    ///   ближе всего к `dir`), но только если эта грань действительно
+    ///   смотрит вниз хотя бы примерно ([`FLAT_REST_MIN_COS`]) — коробка,
+    ///   лежащая плашмя, реально касается пола всеми четырьмя углами
+    ///   грани одновременно, но узкая боковая грань тонкого кубоида
+    ///   (например, столешница на боку), развёрнутая «с ребра», не даёт
+    ///   4 точки настоящего контакта — только одна аналитическая вершина;
+    /// - цилиндр, стоящий на торце (`dir` почти вдоль оси,
+    ///   [`FLAT_REST_MIN_COS`]) — 4 точки обода этого торца: тело
+    ///   действительно лежит плоским кругом, и манифолд из одной
+    ///   центральной точки не давал бы ни проверки опрокидывания, ни
+    ///   клэмпа покоя (обоим нужно ≥2 точек) — вертикально стоящая
+    ///   гантель мелко дрожала бы от невязки импульсов;
+    /// - иначе цилиндр — одна аналитическая точка на ободе
+    ///   ([`Self::support`]): лёжа на боку, он касается пола линией по
+    ///   образующей, для которой одной точки достаточно (вращение вокруг
+    ///   этой линии не выводит тело из контакта — это каток, а не что-то,
+    ///   что должно «лежать плашмя» несколькими точками сразу).
+    pub fn support_points(&self, dir: Vec3) -> Vec<Vec3> {
+        match self {
+            Primitive::Cuboid { center, half } => {
+                // Грань, чья осевая нормаль (±X/±Y/±Z) ближе всего к dir —
+                // та из трёх осей, у которой |dir| по этой оси максимальна.
+                let ax = [(Vec3::X, dir.x), (Vec3::Y, dir.y), (Vec3::Z, dir.z)]
+                    .into_iter()
+                    .max_by(|(_, a), (_, b)| a.abs().partial_cmp(&b.abs()).unwrap())
+                    .unwrap();
+                let (fixed_axis, sign) = (ax.0, ax.1.signum());
+                if ax.1.abs() < FLAT_REST_MIN_COS {
+                    // Ни одна из трёх граней-кандидатов не смотрит вниз
+                    // достаточно прямо (кубоид стоит на ребре/угле) —
+                    // манифолд из 4 «плоских» точек был бы неверным.
+                    return vec![self.support(dir)];
+                }
+
+                let (u, v) = if fixed_axis == Vec3::X {
+                    (Vec3::Y, Vec3::Z)
+                } else if fixed_axis == Vec3::Y {
+                    (Vec3::X, Vec3::Z)
+                } else {
+                    (Vec3::X, Vec3::Y)
+                };
+                let base = *center + fixed_axis * (sign * fixed_axis.dot(*half).abs());
+                let hu = u.dot(*half).abs();
+                let hv = v.dot(*half).abs();
+                vec![
+                    base + u * hu + v * hv,
+                    base + u * hu - v * hv,
+                    base - u * hu + v * hv,
+                    base - u * hu - v * hv,
+                ]
+            }
+            Primitive::Cylinder {
+                center,
+                radius,
+                height,
+            } => {
+                if dir.y.abs() < FLAT_REST_MIN_COS {
+                    // На боку/ребре обода — точечный (линейный) контакт.
+                    return vec![self.support(dir)];
+                }
+                // Стоит на торце: манифолд — 4 точки обода этого торца.
+                let cap = *center + Vec3::Y * (height / 2.0 * dir.y.signum());
+                vec![
+                    cap + Vec3::X * *radius,
+                    cap - Vec3::X * *radius,
+                    cap + Vec3::Z * *radius,
+                    cap - Vec3::Z * *radius,
+                ]
+            }
+        }
+    }
+
     /// Грани примитива. У цилиндра первые две грани — торцы (верхний,
     /// нижний — вписанные квадраты), затем сегменты бока.
     fn faces(&self, name: &'static str) -> Vec<Face> {
@@ -144,6 +224,9 @@ impl Primitive {
                 let s = radius / 2.0_f32.sqrt();
                 faces.push(quad(name, *center + Vec3::Y * hy, Vec3::Y, Vec3::X, Vec3::NEG_Z, s, s));
                 faces.push(quad(name, *center - Vec3::Y * hy, Vec3::NEG_Y, Vec3::X, Vec3::Z, s, s));
+                // Боковые сегменты — многогранная аппроксимация круглой
+                // боковой поверхности, не настоящие плоские грани (см.
+                // Face::curved_approximation).
                 for i in 0..SEGMENTS {
                     let a0 = i as f32 / SEGMENTS as f32 * TAU;
                     let a1 = (i + 1) as f32 / SEGMENTS as f32 * TAU;
@@ -154,6 +237,7 @@ impl Primitive {
                         name,
                         vertices: [p(a1, -hy), p(a0, -hy), p(a0, hy), p(a1, hy)],
                         normal: Vec3::new(am.cos(), 0.0, am.sin()),
+                        curved_approximation: true,
                     });
                 }
                 faces
@@ -163,6 +247,8 @@ impl Primitive {
 }
 
 /// Грань-квад по центру, нормали и ортам сторон (требование: t × b = n).
+/// Всегда настоящая плоская грань (кубоид или торец цилиндра) — см.
+/// [`Face::curved_approximation`].
 fn quad(name: &'static str, center: Vec3, normal: Vec3, t: Vec3, b: Vec3, ht: f32, hb: f32) -> Face {
     Face {
         name,
@@ -173,6 +259,7 @@ fn quad(name: &'static str, center: Vec3, normal: Vec3, t: Vec3, b: Vec3, ht: f3
             center - t * ht + b * hb,
         ],
         normal,
+        curved_approximation: false,
     }
 }
 
@@ -269,6 +356,45 @@ impl CompositeBody {
         best
     }
 
+    /// Все точки контакта составного тела в направлении `dir`: точки
+    /// опоры (см. [`Primitive::support_points`]) каждого примитива,
+    /// отфильтрованные до тех, что реально близки к самой глубокой (в
+    /// пределах [`COMPOSITE_CONTACT_DEPTH_EPSILON`]).
+    ///
+    /// Нужен, чтобы разрешать столкновение по нескольким одновременным
+    /// опорам, а не по одной экстраполированной грани: у стола — 4 ножки,
+    /// у лампы — основание и плафон (разного сечения), лёжа на боку они
+    /// касаются пола в разных точках одновременно, и выравнивание тела
+    /// только по одной из них (как это раньше делала resting_face) либо
+    /// проваливает остальные опоры под пол, либо оставляет их висеть в
+    /// воздухе.
+    ///
+    /// Фильтрация по глубине обязательна: без нее, например, у стоящего
+    /// на ножках стола манифолд включал бы ещё и все точки столешницы
+    /// (которая на 0.6 выше и пола не касается вовсе), и на каждом кадре
+    /// падения состав манифолда (сколько в нём точек и от каких
+    /// примитивов) менялся бы почти произвольно — импульсное разрешение
+    /// на таком «дребезжащем» манифолде даёт то резкое выталкивание, то
+    /// неверно распределённый импульс, из-за чего тело либо подпрыгивало
+    /// (ножки то утопали в пол, то их выталкивало обратно), либо
+    /// переворачивалось от случайно накопленной угловой скорости.
+    pub fn support_points(&self, dir: Vec3) -> Vec<Vec3> {
+        let candidates: Vec<Vec3> = self
+            .primitives
+            .iter()
+            .flat_map(|(p, _)| p.support_points(dir))
+            .collect();
+        let deepest = candidates
+            .iter()
+            .copied()
+            .map(|v| v.dot(dir))
+            .fold(f32::MIN, f32::max);
+        candidates
+            .into_iter()
+            .filter(|v| deepest - v.dot(dir) <= COMPOSITE_CONTACT_DEPTH_EPSILON)
+            .collect()
+    }
+
     /// Наборы (меш, материал, трансформ) для визуализации примитивов тела.
     pub fn visual_parts(
         &self,
@@ -312,6 +438,57 @@ pub(crate) fn cap_barcode_placement(cap_center: Vec3, radius: f32) -> (Vec3, Vec
     )
 }
 
+/// Штрих-код на боку цилиндра-примитива составного тела (`primitive_index`
+/// в [`CompositeBody::primitives`]): дуга наклейки ограничена
+/// [`MAX_BARCODE_ARC`] — сильнее изогнутый код не считывается, — а по
+/// высоте наклейка целиком на боковой поверхности с отступами. `angle` —
+/// угол на окружности (радианы, отсчёт как у сегментов граней);
+/// вызывающий код выбирает его сам, потому что у формы могут быть
+/// «запретные» дуги (например, ручки кастрюли).
+pub(crate) fn cylinder_side_barcode(
+    shape: &CompositeBody,
+    primitive_index: usize,
+    angle: f32,
+) -> Barcode {
+    let (primitive, _) = &shape.primitives()[primitive_index];
+    let Primitive::Cylinder {
+        center,
+        radius,
+        height,
+    } = primitive
+    else {
+        panic!("cylinder_side_barcode: примитив {primitive_index} не цилиндр");
+    };
+    let sticker_h = height * 0.5;
+    let y_half = (height / 2.0 - sticker_h / 2.0 - 0.05 * height).max(0.0);
+    let y = rng::range_f32(-y_half, y_half);
+    let angle = angle.rem_euclid(TAU);
+    let segment = ((angle / TAU * SEGMENTS as f32) as usize).min(SEGMENTS - 1);
+    Barcode {
+        face_index: shape.face_range(primitive_index).start + 2 + segment,
+        local_position: *center + Vec3::new(radius * angle.cos(), y, radius * angle.sin()),
+        size: Vec2::new(radius * MAX_BARCODE_ARC, sticker_h),
+        normal: Vec3::new(angle.cos(), 0.0, angle.sin()),
+        damage: 0.0,
+        code: random_barcode_value(),
+    }
+}
+
+/// Наклейка штрих-кода как визуальный бандл: меш, материал, трансформ и
+/// маркеры теней. Наклейка — тонкая накладка поверх поверхности объекта
+/// (со сдвигом по нормали против z-fighting), поэтому она не должна ни
+/// отбрасывать тень на саму поверхность (`NotShadowCaster`, иначе на месте
+/// кода появляется паразитная тёмная полоса), ни принимать чужую
+/// (`NotShadowReceiver`, иначе тень от объекта ложится на код и «съедает»
+/// его контраст).
+pub(crate) type StickerPart = (
+    Mesh3d,
+    MeshMaterial3d<StandardMaterial>,
+    Transform,
+    NotShadowCaster,
+    NotShadowReceiver,
+);
+
 /// Детали визуализации штрих-кода: белая подложка и чёрные полосы.
 /// `tangent` — направление первой стороны наклейки (перпендикуляр к её
 /// нормали); для плоских граней передавайте направление первого ребра
@@ -321,7 +498,7 @@ pub(crate) fn barcode_sticker_parts(
     materials: &mut Assets<StandardMaterial>,
     barcode: &Barcode,
     tangent: Vec3,
-) -> Vec<(Mesh3d, MeshMaterial3d<StandardMaterial>, Transform)> {
+) -> Vec<StickerPart> {
     let label_material = materials.add(StandardMaterial {
         base_color: Color::srgb(0.95, 0.95, 0.92),
         perceptual_roughness: 0.6,
@@ -342,13 +519,16 @@ pub(crate) fn barcode_sticker_parts(
         Mesh3d(meshes.add(RectPrimitive::new(barcode.size.x, barcode.size.y))),
         MeshMaterial3d(label_material),
         Transform::from_translation(position).with_rotation(rotation),
+        NotShadowCaster,
+        NotShadowReceiver,
     )];
 
-    let stripes = 9;
+    let widths = barcode.bar_widths();
+    let stripes = widths.len();
     let stripe_w = barcode.size.x * 0.6 / stripes as f32;
-    for i in 0..stripes {
+    for (i, frac) in widths.into_iter().enumerate() {
         let t = (i as f32 + 0.5) / stripes as f32 - 0.5;
-        let w = stripe_w * if i % 3 == 0 { 0.9 } else { 0.5 };
+        let w = stripe_w * frac;
         parts.push((
             Mesh3d(meshes.add(RectPrimitive::new(w, barcode.size.y * 0.75))),
             MeshMaterial3d(stripe_material.clone()),
@@ -356,6 +536,8 @@ pub(crate) fn barcode_sticker_parts(
                 position + rotation * Vec3::new(t * barcode.size.x * 0.85, 0.0, 0.002),
             )
             .with_rotation(rotation),
+            NotShadowCaster,
+            NotShadowReceiver,
         ));
     }
 

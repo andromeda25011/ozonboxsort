@@ -1,11 +1,15 @@
 //! Демо: товары из примитивов Bevy — простые (параллелограмм, цилиндр)
-//! и составные (лампа, стол, гантель). Объекты падают под гравитацией
+//! и составные (лампа, стол, гантель, кастрюля, тубус, упаковка банок,
+//! сборная посылка, канистра). Объекты падают под гравитацией
 //! и сталкиваются с полом по импульсной формуле твёрдого тела.
 //!
 //! Управление:
-//!   R — manipulate: вращение вокруг мировой оси Y (момент 4 Н·м, 1.5 с)
-//!   T — manipulate: вращение вокруг мировой оси X (момент 3 Н·м, 1.0 с)
-//!   N — noise: толчок в случайную горизонтальную сторону (импульс 3 Н·с)
+//!   R — manipulate: поворот примерно на одну грань вокруг мировой оси Y
+//!       (4 рад/с; длительность вычисляется через
+//!       `ManipulateConditions::for_face_turn`, к следующему возможному
+//!       месту штрих-кода)
+//!   T — manipulate: то же вокруг мировой оси X
+//!   N — noise: толчок в случайную горизонтальную сторону (импульс 1.5 Н·с)
 //!   S — scan: попытка считать штрих-код (код должен быть наверху)
 //!   Пробел — остановить движение
 //!   I — вывести в консоль грани и состояние штрих-кода
@@ -13,9 +17,9 @@
 use bevy::ecs::component::Mutable;
 use bevy::prelude::*;
 use libobj::{
-    CylinderFactory, CylinderTovar, DumbbellTovar, LampTovar, ManipulateConditions,
-    ParallelogramFactory, ParallelogramTovar, ScanError, TableTovar, Tovar, TovarFactory,
-    TovarKind, TovarPhysicsPlugin,
+    BundleTovar, CanPackTovar, CanisterTovar, CylinderFactory, CylinderTovar, DumbbellTovar,
+    LampTovar, ManipulateConditions, ParallelogramFactory, ParallelogramTovar, PotTovar,
+    ScanError, TableTovar, Tovar, TovarFactory, TovarKind, TovarPhysicsPlugin, TubusTovar,
 };
 
 fn main() {
@@ -26,6 +30,11 @@ fn main() {
         .add_plugins(TovarPhysicsPlugin::<LampTovar>::default())
         .add_plugins(TovarPhysicsPlugin::<TableTovar>::default())
         .add_plugins(TovarPhysicsPlugin::<DumbbellTovar>::default())
+        .add_plugins(TovarPhysicsPlugin::<PotTovar>::default())
+        .add_plugins(TovarPhysicsPlugin::<TubusTovar>::default())
+        .add_plugins(TovarPhysicsPlugin::<CanPackTovar>::default())
+        .add_plugins(TovarPhysicsPlugin::<BundleTovar>::default())
+        .add_plugins(TovarPhysicsPlugin::<CanisterTovar>::default())
         .add_systems(Startup, setup)
         .add_systems(
             Update,
@@ -35,6 +44,11 @@ fn main() {
                 keyboard_control::<LampTovar>,
                 keyboard_control::<TableTovar>,
                 keyboard_control::<DumbbellTovar>,
+                keyboard_control::<PotTovar>,
+                keyboard_control::<TubusTovar>,
+                keyboard_control::<CanPackTovar>,
+                keyboard_control::<BundleTovar>,
+                keyboard_control::<CanisterTovar>,
             ),
         )
         .run();
@@ -72,18 +86,27 @@ fn setup(
     // Простые товары создают абстрактные фабрики: коробка, конверт
     // (высота стремится к нулю) и цилиндр. Штрих-код у каждого — на
     // случайном считываемом месте.
+    //
+    // Параллелограмм — призма с толщиной по локальной оси Z (грани
+    // «front»/«back»); без поворота эта ось смотрит вбок, и объект падает
+    // на ребро вместо широкой грани. Поворот на 90° вокруг X ставит его
+    // на «front»/«back» сразу — как коробка/конверт легли бы в жизни.
+    // У конверта (высота почти 0) без этого поворота устойчивого падения
+    // на грань почти не происходит: тонкая пластина, поставленная на
+    // ребро, вращается на грани баланса, а не переваливается.
+    let parallelogram_rest = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
     let parallelograms = ParallelogramFactory::default();
     parallelograms.create(TovarKind::Korobka).spawn(
         &mut commands,
         &mut meshes,
         &mut materials,
-        Transform::from_xyz(-5.5, 1.5, 0.0),
+        Transform::from_xyz(-5.5, 1.5, 0.0).with_rotation(parallelogram_rest),
     );
     parallelograms.create(TovarKind::Konvert).spawn(
         &mut commands,
         &mut meshes,
         &mut materials,
-        Transform::from_xyz(-3.3, 1.5, 0.0),
+        Transform::from_xyz(-3.3, 1.5, 0.0).with_rotation(parallelogram_rest),
     );
 
     let cylinders = CylinderFactory::default();
@@ -115,6 +138,39 @@ fn setup(
         Transform::from_xyz(5.5, 1.5, 0.0),
     );
 
+    // Второй ряд (ближе к камере): формы-посылки — кастрюля, тубус,
+    // упаковка банок, сборная посылка, канистра.
+    PotTovar::standard(2.5).spawn(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        Transform::from_xyz(-4.4, 1.5, 2.5),
+    );
+    TubusTovar::standard(0.8).spawn(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        Transform::from_xyz(-2.2, 1.5, 2.5),
+    );
+    CanPackTovar::standard(3.0).spawn(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        Transform::from_xyz(0.0, 1.5, 2.5),
+    );
+    BundleTovar::standard(4.0).spawn(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        Transform::from_xyz(2.2, 1.5, 2.5),
+    );
+    CanisterTovar::standard(3.5).spawn(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        Transform::from_xyz(4.4, 1.5, 2.5),
+    );
+
     // Подсказка на экране.
     commands.spawn((
         Text::new(
@@ -133,6 +189,12 @@ fn setup(
     ));
 }
 
+/// Угловая скорость manipulate, рад/с.
+const MANIPULATE_ANGULAR_SPEED: f32 = 4.0;
+
+/// Импульс толчка noise, Н·с.
+const NOISE_FORCE: f32 = 1.5;
+
 fn keyboard_control<T: Tovar + Component<Mutability = Mutable>>(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
@@ -140,29 +202,23 @@ fn keyboard_control<T: Tovar + Component<Mutability = Mutable>>(
 ) {
     for (transform, mut tovar) in &mut query {
         if keys.just_pressed(KeyCode::KeyR) {
-            tovar.manipulate(ManipulateConditions {
-                axis: Vec3::Y,
-                torque: 4.0,
-                duration: 1.5,
-                max_angular_speed: 6.0,
-            });
-            info!("manipulate: ось Y, момент 4 Н·м, 1.5 с");
+            let conditions = ManipulateConditions::for_face_turn(Vec3::Y, MANIPULATE_ANGULAR_SPEED);
+            let duration = conditions.duration;
+            tovar.manipulate(conditions);
+            info!("manipulate: ось Y, угловая скорость {MANIPULATE_ANGULAR_SPEED} рад/с, {duration:.2} с");
         }
         if keys.just_pressed(KeyCode::KeyT) {
-            tovar.manipulate(ManipulateConditions {
-                axis: Vec3::X,
-                torque: 3.0,
-                duration: 1.0,
-                max_angular_speed: 5.0,
-            });
-            info!("manipulate: ось X, момент 3 Н·м, 1.0 с");
+            let conditions = ManipulateConditions::for_face_turn(Vec3::X, MANIPULATE_ANGULAR_SPEED);
+            let duration = conditions.duration;
+            tovar.manipulate(conditions);
+            info!("manipulate: ось X, угловая скорость {MANIPULATE_ANGULAR_SPEED} рад/с, {duration:.2} с");
         }
         if keys.just_pressed(KeyCode::KeyN) {
             // Псевдослучайное горизонтальное направление из времени.
             let angle = time.elapsed_secs() * 7.31;
             let dir = Vec3::new(angle.cos(), 0.0, angle.sin());
-            tovar.noise(dir, 3.0);
-            info!("noise: направление {dir:.2?}, импульс 3 Н·с");
+            tovar.noise(dir, NOISE_FORCE);
+            info!("noise: направление {dir:.2?}, импульс {NOISE_FORCE} Н·с");
         }
         if keys.just_pressed(KeyCode::KeyS) {
             match tovar.scan(transform) {

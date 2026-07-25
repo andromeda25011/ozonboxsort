@@ -63,6 +63,12 @@ pub fn range_usize(n: usize) -> usize {
     (next_u64() % n as u64) as usize
 }
 
+/// Случайное `u32` (все биты равновероятны) — для условного содержимого
+/// штрих-кода.
+pub fn range_u32() -> u32 {
+    (next_u64() >> 32) as u32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

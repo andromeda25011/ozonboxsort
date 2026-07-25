@@ -114,21 +114,19 @@ impl LampTovar {
             ..default()
         });
 
-        let mut parts = self.shape.visual_parts(meshes, &material);
+        let parts = self.shape.visual_parts(meshes, &material);
         let face = &self.shape.faces()[self.barcode.face_index];
         let tangent = (face.vertices[1] - face.vertices[0]).normalize();
-        parts.extend(barcode_sticker_parts(
-            meshes,
-            materials,
-            &self.barcode,
-            tangent,
-        ));
+        let sticker_parts = barcode_sticker_parts(meshes, materials, &self.barcode, tangent);
 
         let root = commands
             .spawn((self, transform, Visibility::default()))
             .id();
         commands.entity(root).with_children(|parent| {
             for part in parts {
+                parent.spawn(part);
+            }
+            for part in sticker_parts {
                 parent.spawn(part);
             }
         });
@@ -173,6 +171,10 @@ impl Tovar for LampTovar {
 
     fn support(&self, dir: Vec3) -> Vec3 {
         self.shape.support(dir)
+    }
+
+    fn support_points(&self, dir: Vec3) -> Vec<Vec3> {
+        self.shape.support_points(dir)
     }
 
     fn body(&self) -> &RigidBody {
