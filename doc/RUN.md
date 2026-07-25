@@ -33,18 +33,25 @@ cargo build --release -p ozonboxsort
 Выгрузка результатов в машиночитаемые форматы:
 
 ```bash
-# Итоговая сводка одним JSON-объектом
+# Итоговая сводка одним JSON-объектом в stdout
 ./target/release/ozonboxsort bench --hours 1 --scale analytics --json
 
-# Временной ряд метрик в CSV
+# То же, но JSON-сводка пишется в файл
+./target/release/ozonboxsort bench --hours 1 --scale analytics --json-out summary.json
+
+# Временной ряд метрик в CSV: рядом с metrics.csv (пооперационный)
+# появится и metrics.global.csv (общесистемный)
 ./target/release/ozonboxsort bench --hours 1 --scale analytics --csv metrics.csv
 ```
 
 Длительность прогона задаётся календарными флагами, которые складываются:
 `--days`, `--hours`, `--minutes`, `--seconds` (по умолчанию 1 час, если не задано
-ничего). Прочие флаги `bench`: `--scale interactive|analytics`, `--seed <U64>`,
-`--map <PATH>` (RON-карта; по умолчанию встроенная демо-карта), `--chunk <сек>`
-(шаг печати прогресса), `--quiet` (только итог), `--verbose` (доп. диагностика).
+ничего). Аналогичные флаги `--warmup-days/-hours/-minutes/-seconds` задают
+прогрев, исключаемый из статистики темпа (по умолчанию 6 минут). Прочие флаги
+`bench`: `--scale interactive|analytics`, `--seed <U64>`, `--map <PATH>`
+(RON-карта; по умолчанию встроенная демо-карта), `--chunk <сек>` (шаг печати
+прогресса), `--json` (сводка в stdout), `--json-out <PATH>` (сводка в файл),
+`--quiet` (только итог), `--verbose` (доп. диагностика).
 
 Тесты:
 
@@ -55,12 +62,16 @@ cargo test
 ### Детерминизм
 
 Симуляция детерминирована по зерну ГПСЧ. Один и тот же `--seed N` при прочих
-равных параметрах воспроизводит прогон бит-в-бит:
+равных параметрах воспроизводит прогон бит-в-бит: все метрики симуляции в
+сводке совпадают. Единственное исключение — поле `wall_seconds` (машинное
+время счёта), оно от запуска к запуску меняется:
 
 ```bash
-./target/release/ozonboxsort bench --hours 1 --scale analytics --seed 42 --json
-./target/release/ozonboxsort bench --hours 1 --scale analytics --seed 42 --json
-# идентичные JSON-сводки
+./target/release/ozonboxsort bench --hours 1 --scale analytics --seed 42 --json > run1.json
+./target/release/ozonboxsort bench --hours 1 --scale analytics --seed 42 --json > run2.json
+diff <(sed 's/"wall_seconds":[0-9.]*//' run1.json) \
+     <(sed 's/"wall_seconds":[0-9.]*//' run2.json) && echo OK
+# OK — сводки идентичны во всех полях, кроме wall_seconds
 ```
 
 Зерно по умолчанию — `1`. Меняя `--seed`, можно набрать статистику по прогонам.
@@ -80,11 +91,12 @@ docker run --rm -v "$PWD/out:/out" ozonboxsort
 
 После прогона в каталоге `out/` появятся:
 
-- `out/metrics.csv` — временной ряд метрик пропускной способности;
+- `out/metrics.csv` — пооперационный временной ряд метрик;
+- `out/metrics.global.csv` — общесистемный временной ряд;
 - `out/summary.json` — итоговая сводка прогона.
 
 Команда по умолчанию (`CMD` в `Dockerfile`) — это безоконный
-`bench --days 1 --scale analytics --csv /out/metrics.csv --json /out/summary.json --quiet`.
+`bench --hours 2 --scale analytics --csv /out/metrics.csv --json-out /out/summary.json --quiet`.
 GUI внутри контейнера не запускается: он требует дисплей и GPU, поэтому никогда
 не является значением по умолчанию. Проверочный путь — только `bench`.
 
@@ -95,7 +107,7 @@ GUI внутри контейнера не запускается: он треб
 # Свой прогон: 2 дня, другое зерно, вывод в out/
 docker run --rm -v "$PWD/out:/out" ozonboxsort \
     bench --days 2 --scale analytics --seed 7 \
-          --csv /out/metrics.csv --json /out/summary.json --quiet
+          --csv /out/metrics.csv --json-out /out/summary.json --quiet
 ```
 
 ---
