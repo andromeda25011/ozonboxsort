@@ -48,7 +48,14 @@ pub struct BenchArgs {
     pub warmup: CalendarDuration,
     pub scale: Scale,
     pub seed: u64,
+    /// True when --seed was passed explicitly (then it overrides a params file).
+    pub seed_set: bool,
     pub map_path: Option<PathBuf>,
+    /// If set, load the full SimParams from this RON file instead of the
+    /// --scale preset (sensitivity runs without recompilation).
+    pub params_path: Option<PathBuf>,
+    /// If set, write the effective preset params as RON and exit.
+    pub dump_params: Option<PathBuf>,
     pub chunk_seconds: f32,
     pub json: bool,
     pub quiet: bool,
@@ -72,7 +79,10 @@ impl Default for BenchArgs {
             },
             scale: Scale::Analytics,
             seed: 1,
+            seed_set: false,
             map_path: None,
+            params_path: None,
+            dump_params: None,
             chunk_seconds: 30.0,
             json: false,
             quiet: false,
@@ -104,8 +114,13 @@ BENCH DURATION (calendar; flags add together):
 
 OTHER:
   --scale <NAME>    interactive | analytics (default: analytics)
-  --seed <U64>      RNG seed (default: 1)
+  --seed <U64>      RNG seed (default: 1; overrides rng_seed from --params)
   --map <PATH>      RON map path (default: built-in demo)
+  --params <PATH>   Load full SimParams from a RON file (replaces the --scale
+                    preset; edit any p_/t_/cap_/mtbf_ knob without recompiling)
+  --dump-params <PATH>
+                    Write the effective --scale preset as RON and exit
+                    (dump -> edit -> rerun with --params)
   --chunk <F>       Sim seconds between progress prints (default: 30)
   --csv <PATH>      Write per-operation time-series CSV (+ <stem>.global.csv)
                     aggregated at 1min / 1h / 12h / 24h intervals
@@ -195,9 +210,16 @@ fn parse_bench(args: &[String]) -> Result<BenchArgs, String> {
                 out.seed = next_str(args, &mut i, a)?
                     .parse()
                     .map_err(|e| format!("--seed: {e}"))?;
+                out.seed_set = true;
             }
             "--map" => {
                 out.map_path = Some(PathBuf::from(next_str(args, &mut i, a)?));
+            }
+            "--params" => {
+                out.params_path = Some(PathBuf::from(next_str(args, &mut i, a)?));
+            }
+            "--dump-params" => {
+                out.dump_params = Some(PathBuf::from(next_str(args, &mut i, a)?));
             }
             "--chunk" => {
                 out.chunk_seconds = next_f32(args, &mut i, a)?;
@@ -458,6 +480,20 @@ fn op_label(kind: TileKind) -> &'static str {
 }
 
 pub fn run_bench(mut args: BenchArgs) -> Result<(), String> {
+    // --dump-params: write the effective preset as an editable RON and exit.
+    if let Some(path) = &args.dump_params {
+        let mut params = args.scale.params();
+        params.rng_seed = args.seed;
+        params.save_ron(path)?;
+        println!(
+            "params ({}) written to {} — edit and rerun with `bench --params {}`",
+            args.scale.label(),
+            path.display(),
+            path.display()
+        );
+        return Ok(());
+    }
+
     let map = load_map(args.map_path.as_ref())?;
     let map_name = map.name.clone();
     let area = AreaReport::compute(&map);
@@ -472,8 +508,16 @@ pub fn run_bench(mut args: BenchArgs) -> Result<(), String> {
         return Err(format!("map validation failed: {errs}"));
     }
 
-    let mut params = args.scale.params();
-    params.rng_seed = args.seed;
+    let mut params = match &args.params_path {
+        Some(p) => SimParams::load_ron(p)?,
+        None => args.scale.params(),
+    };
+    // Explicit --seed wins; otherwise a params file keeps its own rng_seed.
+    if args.seed_set || args.params_path.is_none() {
+        params.rng_seed = args.seed;
+    } else {
+        args.seed = params.rng_seed;
+    }
     let target = params.target_items_per_hour;
     let design = params.design_inflow_per_hour(4);
     let line = params.sorter_effective_items_per_hour();
@@ -491,11 +535,18 @@ pub fn run_bench(mut args: BenchArgs) -> Result<(), String> {
     let end_cal = SimCalendar::from_seconds(target_t);
 
     if !args.quiet && !args.json {
-        println!(
-            "bench  map={map_name}  scale={}  seed={}",
-            args.scale.label(),
-            args.seed
-        );
+        match &args.params_path {
+            Some(p) => println!(
+                "bench  map={map_name}  params={}  seed={}",
+                p.display(),
+                args.seed
+            ),
+            None => println!(
+                "bench  map={map_name}  scale={}  seed={}",
+                args.scale.label(),
+                args.seed
+            ),
+        }
         println!(
             "       duration {}  → ends at {}",
             args.duration.format(true),
@@ -625,10 +676,15 @@ pub fn run_bench(mut args: BenchArgs) -> Result<(), String> {
         0.0
     };
 
+    let params_file_json = match &args.params_path {
+        Some(p) => format!("{:?}", p.display().to_string()),
+        None => "null".to_string(),
+    };
     let json = format!(
             "{{\
 \"map\":{map_name:?},\
 \"scale\":{:?},\
+\"params_file\":{params_file_json},\
 \"seed\":{},\
 \"calendar\":\"{}\",\
 \"elapsed\":\"{}\",\
@@ -721,7 +777,10 @@ pub fn run_bench(mut args: BenchArgs) -> Result<(), String> {
         println!();
         println!("=== throughput report ===");
         println!("map            {map_name}");
-        println!("scale          {}", args.scale.label());
+        match &args.params_path {
+            Some(p) => println!("params         {}", p.display()),
+            None => println!("scale          {}", args.scale.label()),
+        }
         println!("seed           {}", args.seed);
         println!("calendar       {}", end_clock.format_long(true));
         println!(

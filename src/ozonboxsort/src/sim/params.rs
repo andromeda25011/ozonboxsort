@@ -143,6 +143,25 @@ impl SimParams {
         Self::analytics().scaled(INTERACTIVE_VOLUME_SCALE)
     }
 
+    /// Load a full parameter set from a RON file (`bench --params`).
+    pub fn load_ron(path: impl AsRef<std::path::Path>) -> Result<Self, String> {
+        let path = path.as_ref();
+        let text = std::fs::read_to_string(path)
+            .map_err(|e| format!("read {}: {e}", path.display()))?;
+        ron::from_str(&text).map_err(|e| format!("parse {}: {e}", path.display()))
+    }
+
+    /// Write this parameter set as pretty RON (`bench --dump-params`).
+    pub fn save_ron(&self, path: impl AsRef<std::path::Path>) -> Result<(), String> {
+        let path = path.as_ref();
+        let text = ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())
+            .map_err(|e| e.to_string())?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        std::fs::write(path, text).map_err(|e| format!("write {}: {e}", path.display()))
+    }
+
     pub fn analytics() -> Self {
         let trucks_per_h = ANALYTICS_PALLETS_PER_HOUR / ANALYTICS_PALLETS_PER_TRUCK as f32;
         let docks = 4.0_f32;
@@ -455,5 +474,27 @@ impl SimParams {
         }
         let base = 90.0_f32 * self.volume_scale.sqrt().min(4.0);
         Some(base.clamp(45.0, 360.0))
+    }
+}
+
+#[cfg(test)]
+mod params_tests {
+    use super::*;
+
+    #[test]
+    fn params_ron_roundtrip() {
+        let dir = std::env::temp_dir().join("ozonboxsort_params_test");
+        let path = dir.join("params.ron");
+        let mut p = SimParams::analytics();
+        p.p_nonsort = 0.42;
+        p.rng_seed = 777;
+        p.save_ron(&path).expect("save params ron");
+        let back = SimParams::load_ron(&path).expect("load params ron");
+        let a = ron::to_string(&p).unwrap();
+        let b = ron::to_string(&back).unwrap();
+        assert_eq!(a, b, "RON round-trip must preserve every field");
+        assert_eq!(back.rng_seed, 777);
+        assert!((back.p_nonsort - 0.42).abs() < 1e-6);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
