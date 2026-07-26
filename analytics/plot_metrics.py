@@ -24,7 +24,8 @@ import pandas as pd  # noqa: E402
 
 TARGET_THROUGHPUT = 100_000  # target items/hour
 
-# Gate-like operations that are *expected* to dominate blocked_pct (ворота).
+# Outbound-circuit operations, highlighted so the shipping side of the center
+# is readable at a glance (отгрузочный контур: ворота, заклейка, буферы).
 GATE_OPERATIONS = {"DockIn", "DockOut", "Seal", "ShipBuffer", "Buffer"}
 
 
@@ -145,13 +146,13 @@ def fig_bottlenecks(odf, out_dir):
     fig, ax = plt.subplots(figsize=(10, 6))
     ax.barh(top["operation"], top["blocked_pct"], color=colors)
     ax.set_title(f"Bottlenecks by blocked % ({iv})\n"
-                 "gates / ворота (red) are expected to dominate")
+                 "red = outbound circuit / отгрузочный контур")
     ax.set_xlabel("Blocked (%)")
     ax.set_ylabel("Operation")
     ax.grid(True, axis="x", alpha=0.3)
     # Manual legend for gate vs non-gate.
     from matplotlib.patches import Patch
-    ax.legend(handles=[Patch(color="#d62728", label="gate / ворота"),
+    ax.legend(handles=[Patch(color="#d62728", label="outbound / отгрузка"),
                        Patch(color="#1f77b4", label="other")],
               loc="lower right")
     fig.tight_layout()

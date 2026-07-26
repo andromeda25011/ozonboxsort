@@ -1,9 +1,46 @@
 # ozonboxsort analytics / аналитика
 
-Plotting tool for the sorting-center simulation metrics. Инструмент построения
-графиков по метрикам симуляции сортировочного центра.
+Post-processing tools for the sorting-center simulation. Инструменты
+пост-обработки результатов симуляции сортировочного центра.
 
-Stack: Python 3 + pandas + matplotlib only (Agg backend, no display required).
+| Скрипт | Назначение | Зависимости |
+|--------|------------|-------------|
+| `plot_metrics.py` | Графики по CSV-выгрузке метрик (см. ниже) | pandas + matplotlib |
+| `replicate.py` | Прогон N реплик с разными seed → mean / sd / 95% CI по метрикам (методология `doc/ANALYTICAL_MODEL.md` §2) | только стандартная библиотека |
+
+Stack: Python 3 + pandas + matplotlib (Agg backend, no display required).
+
+## 0. Replications / Репликации
+
+```bash
+python3 replicate.py -n 5 --hours 2 --warmup-minutes 30 --scale analytics
+python3 replicate.py -n 10 --hours 2 --csv summary.csv --raw-csv runs.csv
+```
+
+Runs `bench --json` with seeds 1..N, then reports mean, sd and the 95% CI
+half-width (Student's t, df = n−1) per metric. Unrecognized flags are passed
+through to `bench`. Прогоняет N реплик и печатает среднее с доверительным
+интервалом; нераспознанные флаги уходят в `bench` как есть.
+
+Runs shorter than a few hours are dominated by arrival randomness (mean truck
+interval ≈ 41 min per dock), so the CI comes out wider than the estimate —
+use multi-hour runs. Короткие прогоны дают интервал шире самой оценки.
+
+Sample output / пример вывода (5 реплик × 2 ч, прогрев 30 мин, demo-карта):
+
+```
+replications   n=5  seeds=1..5  scale=analytics  measured 1.50 h per run
+metric                                mean          sd    95% CI ±                       95% CI
+------------------------------------------------------------------------------------------------
+rate_spawned_per_hour              1303.06      187.72      233.05   [    1070.01,     1536.11]
+rate_sorted_per_hour               1233.06      201.01      249.55   [     983.51,     1482.61]
+nonsort                              70.80       16.72       20.76   [      50.04,       91.56]
+noread                               44.40       14.48       17.98   [      26.42,       62.38]
+```
+
+Здесь полуширина интервала по темпу сортировки — около 20% от оценки; на
+20-минутных прогонах она превышала саму оценку. О том, какой поток показывает
+demo-карта и почему, см. `doc/SCALE_AND_THROUGHPUT.md`.
 
 ## 1. Generate the CSV / Сгенерировать CSV
 
@@ -46,10 +83,20 @@ skipped with a printed `WARNING` instead of crashing. Устойчив к отс
   100 000/h, shaded warm-up region until the target is first reached.
   Общесистемная производительность во времени с целевой линией и зоной разгона.
 - **fig_bottlenecks.png** — horizontal bar chart of top operations by
-  `blocked_pct` at the coarsest available interval (24h → 12h → 1h). Gates /
-  ворота (DockIn, DockOut, Seal, ShipBuffer, Buffer) are highlighted in red and
-  are expected to dominate. Узкие места по проценту блокировки; ворота обычно
-  доминируют.
+  `blocked_pct` at the coarsest available interval (24h → 12h → 1h). Operations
+  of the outbound circuit (DockIn, DockOut, Seal, ShipBuffer, Buffer) are drawn
+  in red so the shipping side is readable at a glance. Узкие места по проценту
+  блокировки; отгрузочный контур выделен красным.
+
+  **Как читать результат.** На demo-карте верхние строки занимают узлы подачи
+  и сортировки (**Scanner**, **Sorter**), а столбцы отгрузочного контура —
+  нулевые: индакшн-контур карты выполнен в масштабе ~1/64 и упирается раньше
+  зала, поэтому до ворот поток просто не доходит в объёме, способном их
+  нагрузить (`doc/SCALE_AND_THROUGHPUT.md`). Ворота становятся главным узким
+  местом на полном потоке 100 000 тов/ч — это показано аналитически
+  (ρ ≈ 103%, `doc/ANALYTICAL_MODEL.md` §1.1) и проявится на этом графике
+  после доведения индакшна до полного масштаба
+  (`doc/INDUCTION_RESCALE_SPEC.md`).
 - **fig_utilization.png** — per-operation `throughput_per_h` at 1h grain, one
   line per operation (~13 lines). Производительность каждой операции по часам.
 - **fig_quality.png** — quality/loss counts per hour from the global CSV
