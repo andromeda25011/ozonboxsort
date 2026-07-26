@@ -230,8 +230,12 @@ mod tests {
         use crate::tovar::{resolve_floor_collision, GRAVITY};
         rng::reseed(78);
         let mut pack = sample();
-        let mut transform = Transform::from_xyz(0.0, 0.16, 0.0)
-            .with_rotation(Quat::from_rotation_x(0.004) * Quat::from_rotation_z(0.003));
+        // Наклон заметный, а не микроскопический: именно так упаковка и
+        // ведёт себя в демо после поворота — накренившись, она опирается
+        // на банки одного края, те забирают весь манифолд, а
+        // противоположный край повисает и начинает прыгать.
+        let mut transform = Transform::from_xyz(0.0, 0.2, 0.0)
+            .with_rotation(Quat::from_rotation_x(0.05) * Quat::from_rotation_z(0.04));
 
         let dt = 1.0 / 60.0;
         for _ in 0..120 {
@@ -269,6 +273,23 @@ mod tests {
         );
         let axis = transform.rotation * Vec3::Y;
         assert!(axis.dot(Vec3::Y) > 0.99, "упаковка завалилась: {axis:?}");
+
+        // Главное свойство: после оседания упаковка стоит РОВНО — все 24
+        // точки ободов лежат на полу, а не часть на полу и часть в
+        // воздухе. Именно разброс по высоте и заставлял её прыгать: самая
+        // глубокая часть забирала весь манифолд себе, остальные висели.
+        let local_down = transform.rotation.inverse() * Vec3::NEG_Y;
+        let heights: Vec<f32> = pack
+            .support_points(local_down)
+            .iter()
+            .map(|&p| transform.transform_point(p).y)
+            .collect();
+        let spread = heights.iter().copied().fold(f32::MIN, f32::max)
+            - heights.iter().copied().fold(f32::MAX, f32::min);
+        assert!(
+            spread < 1e-3,
+            "упаковка стоит криво, опоры на разной высоте: разброс {spread}, {heights:?}"
+        );
     }
 
     #[test]
