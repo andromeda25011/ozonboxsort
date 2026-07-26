@@ -167,6 +167,10 @@ impl Tovar for PotTovar {
         self.shape.support_points(dir)
     }
 
+    fn support_points_unfiltered(&self, dir: Vec3) -> Vec<Vec3> {
+        self.shape.support_points_unfiltered(dir)
+    }
+
     fn body(&self) -> &RigidBody {
         &self.body
     }

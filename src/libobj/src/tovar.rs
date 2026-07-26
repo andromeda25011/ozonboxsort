@@ -117,6 +117,16 @@ pub(crate) const COMPOSITE_CONTACT_DEPTH_EPSILON: f32 = FLAT_REST_EPSILON;
 /// во всех точках манифолда сходится к нулевой нормальной составляющей.
 const MANIFOLD_ITERATIONS: usize = 8;
 
+/// Разброс высот точек опоры, при котором тело считается стоящим ровно
+/// (см. `support_plane_is_level`), м.
+///
+/// На порядок строже [`FLAT_REST_EPSILON`]: тот — допуск «участвует ли
+/// точка в контакте на этом кадре», и по нему тело может считаться
+/// лежащим, всё ещё заметно кренясь. Здесь вопрос другой — сошлось ли
+/// выравнивание настолько, что дрожь гасить уже безопасно, а остаточный
+/// перекос физически неотличим от нуля.
+const LEVEL_SUPPORT_EPSILON: f32 = 1e-4;
+
 /// Доля остаточного наклона, устраняемая выравниванием за один кадр (см.
 /// `settle_onto_support`). Полная коррекция за кадр защёлкивала бы тело,
 /// упавшее плашмя под заметным углом, в горизонталь рывком; частичная
@@ -480,6 +490,37 @@ pub trait Tovar {
             .collect()
     }
 
+    /// Опорные точки в направлении `dir` без отбора по глубине — полная
+    /// геометрия опорной грани, а не только та её часть, что ближе всего
+    /// к полу при текущем наклоне.
+    ///
+    /// Нужен выравниванию позы (`settle_onto_support`). По результату
+    /// [`Self::support_points`] выравниваться нельзя: там точки отбираются
+    /// относительно самой глубокой ПРИ ТЕКУЩЕМ наклоне, так что у
+    /// накренённого тела остаётся лишь ближний к полу край опоры.
+    /// Плоскость такого обрезка — не плоскость опоры; доворот по ней
+    /// уводит тело к случайной наклонённой плоскости, на следующем кадре
+    /// обрезок другой, и тело гоняется за собственным манифолдом вместо
+    /// того, чтобы встать.
+    ///
+    /// Реализация по умолчанию повторяет [`Self::support_points`] без
+    /// финального отбора по глубине: берутся все вершины плоских граней,
+    /// чья нормаль наиболее совпадает с `dir`.
+    fn support_points_unfiltered(&self, dir: Vec3) -> Vec<Vec3> {
+        let flat_faces = self.faces().iter().filter(|f| !f.curved_approximation);
+        let best_normal_alignment = flat_faces
+            .clone()
+            .map(|f| f.normal.dot(dir))
+            .fold(f32::MIN, f32::max);
+        if best_normal_alignment < FLAT_REST_MIN_COS {
+            return vec![self.support(dir)];
+        }
+        flat_faces
+            .filter(|f| best_normal_alignment - f.normal.dot(dir) <= RESTING_FACE_NORMAL_EPSILON)
+            .flat_map(|f| f.vertices)
+            .collect()
+    }
+
     fn body(&self) -> &RigidBody;
     fn body_mut(&mut self) -> &mut RigidBody;
 
@@ -725,7 +766,22 @@ pub(crate) fn resolve_floor_collision<T: Tovar>(transform: &mut Transform, tovar
     // опора должна быть широкой относительно высоты центра масс над ней.
     // Конверт, стоящий на ребре, этой проверки не проходит — он обязан
     // падать, этим занимается `tipping_angular_acceleration` ниже.
-    settle_onto_support(transform, &manifold);
+    // Выравнивание — по ПОЛНОЙ геометрии опоры, а не по `manifold`:
+    // тот отфильтрован по глубине относительно текущего наклона, и у
+    // накренённого тела в нём остаётся только ближний к полу край опоры
+    // (у упаковки банок — банки одного края вместо всех шести).
+    // Выравнивание по такому обрезку доворачивает тело к плоскости
+    // случайного подмножества, на следующем кадре подмножество другое —
+    // тело гоняется за собственным манифолдом: кренится, ползёт вбок
+    // (доворот идёт вокруг центроида опоры, а тот скачет) и не встаёт.
+    let support_geometry = tovar.support_points_unfiltered(local_down);
+    settle_onto_support(transform, &support_geometry);
+
+    // Выравнивание изменило поворот — направление «вниз» в локальных
+    // координатах пересчитывается, иначе всё, что считается ниже
+    // (опрокидывающий момент, признак покоя), опиралось бы на позу до
+    // выравнивания.
+    let local_down = (transform.rotation.inverse() * Vec3::NEG_Y).normalize_or_zero();
 
     if tovar.body().active_manipulation.is_some() {
         // Манипулятор ведёт вращение сам — угловую скорость не гасим и не
@@ -846,6 +902,48 @@ pub(crate) fn resolve_floor_collision<T: Tovar>(transform: &mut Transform, tovar
             body.angular_velocity = Vec3::ZERO;
         }
     }
+
+    // Тело, устойчиво стоящее на выровненной опоре, должно именно стоять,
+    // а не подрагивать. Клэмп выше сюда не годится: он завязан на
+    // `is_stable`, а тот считается по `contact_points` — у накренённого
+    // тела опора обрезана фильтром, центр масс оказывается вне обрезка, и
+    // `is_stable` ложно ровно в тот момент, когда гасить дрожь и нужно.
+    //
+    // `settled` — честный признак: он проверяет полную геометрию опоры
+    // (тем же критерием, что и выравнивание) и её горизонтальность,
+    // достигнутую выравниванием. Гасится только крен (вращение вокруг
+    // горизонтальных осей) и вертикальная скорость: они выводят тело из
+    // контакта с полом. Разворот вокруг вертикали и скольжение вдоль пола
+    // — законные движения, ими занимается демпфирование.
+    let settled = support_geometry.len() >= 3
+        && is_stably_supported(&support_geometry, local_down)
+        && support_plane_is_level(transform, &support_geometry);
+    if settled {
+        let body = tovar.body_mut();
+        let spin = body.angular_velocity.dot(Vec3::Y) * Vec3::Y;
+        if (body.angular_velocity - spin).length() < RESTING_SPEED {
+            body.angular_velocity = spin;
+        }
+        if body.linear_velocity.y.abs() < RESTING_SPEED {
+            body.linear_velocity.y = 0.0;
+        }
+    }
+}
+
+/// Стоит ли опорная плоскость тела горизонтально: все точки опоры на
+/// одной высоте в пределах [`LEVEL_SUPPORT_EPSILON`].
+///
+/// Признак того, что выравнивание (`settle_onto_support`) уже сошлось и
+/// тело действительно стоит ровно — в отличие от «тело формально
+/// устойчиво», которое верно и посреди оседания.
+fn support_plane_is_level(transform: &Transform, support: &[Vec3]) -> bool {
+    let (mut min, mut max) = (f32::MAX, f32::MIN);
+    for p in support {
+        let y = transform.transform_point(*p).y;
+        min = min.min(y);
+        max = max.max(y);
+    }
+    max - min <= LEVEL_SUPPORT_EPSILON
 }
 
 /// Доворачивает тело, только что вытолкнутое из пола, так чтобы оно
@@ -1998,6 +2096,62 @@ mod tests {
             spread < 1e-3,
             "банка стоит криво: разброс опор {spread}, {heights:?}"
         );
+    }
+
+    /// Регрессия: лампа, стоящая на основании, не должна уезжать вбок.
+    ///
+    /// Выравнивание позы доворачивает тело вокруг центроида его опоры.
+    /// Пока оно шло по отфильтрованному манифолду, центроид считался по
+    /// случайному подмножеству опорных точек (тому, что при текущем
+    /// наклоне ближе к полу) и скакал от кадра к кадру — вместе с ним
+    /// прыгала и точка поворота, так что лампа ползла по полу. По полной
+    /// геометрии опоры центроид постоянен, и тело остаётся на месте.
+    #[test]
+    fn settled_lamp_does_not_drift_sideways() {
+        use crate::lamp::LampTovar;
+        crate::rng::reseed(79);
+        let mut lamp = LampTovar::standard(3.0);
+        let mut transform = Transform::from_xyz(0.0, 0.7, 0.0)
+            .with_rotation(Quat::from_rotation_x(0.03) * Quat::from_rotation_z(0.02));
+
+        let dt = 1.0 / 60.0;
+        for _ in 0..120 {
+            lamp.body_mut().linear_velocity += Vec3::NEG_Y * GRAVITY * dt;
+            {
+                let body = lamp.body_mut();
+                body.linear_velocity *= (1.0 - LINEAR_DAMPING * dt).max(0.0);
+                body.angular_velocity *= (1.0 - ANGULAR_DAMPING * dt).max(0.0);
+            }
+            let body = lamp.body();
+            if body.angular_velocity.length_squared() > 1e-10 {
+                transform.rotation = (Quat::from_scaled_axis(body.angular_velocity * dt)
+                    * transform.rotation)
+                    .normalize();
+            }
+            transform.translation += body.linear_velocity * dt;
+            resolve_floor_collision(&mut transform, &mut lamp, dt);
+        }
+
+        let settled_xz = Vec2::new(transform.translation.x, transform.translation.z);
+        for _ in 0..180 {
+            lamp.body_mut().linear_velocity += Vec3::NEG_Y * GRAVITY * dt;
+            {
+                let body = lamp.body_mut();
+                body.linear_velocity *= (1.0 - LINEAR_DAMPING * dt).max(0.0);
+                body.angular_velocity *= (1.0 - ANGULAR_DAMPING * dt).max(0.0);
+            }
+            let body = lamp.body();
+            if body.angular_velocity.length_squared() > 1e-10 {
+                transform.rotation = (Quat::from_scaled_axis(body.angular_velocity * dt)
+                    * transform.rotation)
+                    .normalize();
+            }
+            transform.translation += body.linear_velocity * dt;
+            resolve_floor_collision(&mut transform, &mut lamp, dt);
+        }
+
+        let drift = Vec2::new(transform.translation.x, transform.translation.z).distance(settled_xz);
+        assert!(drift < 1e-3, "лампа уехала вбок на {drift} м");
     }
 
     /// Регрессия: стол, падающий под неровным углом (не идеально на бок и
