@@ -219,6 +219,58 @@ mod tests {
         assert!(spread < 1e-4, "{depths:?}");
     }
 
+    /// Регрессия: упаковка, стоящая вертикально с микронаклоном, не
+    /// должна дрожать. Манифолд — 24 точки ободов шести банок; линейное
+    /// выталкивание по самой глубокой точке отрывало от пола остальные,
+    /// импульсный солвер добирал это угловой скоростью, и упаковка
+    /// прокатывалась по ободам туда-обратно (см. компенсацию крена в
+    /// `tovar::resolve_floor_collision`).
+    #[test]
+    fn upright_pack_does_not_jitter() {
+        use crate::tovar::{resolve_floor_collision, GRAVITY};
+        rng::reseed(78);
+        let mut pack = sample();
+        let mut transform = Transform::from_xyz(0.0, 0.16, 0.0)
+            .with_rotation(Quat::from_rotation_x(0.004) * Quat::from_rotation_z(0.003));
+
+        let dt = 1.0 / 60.0;
+        for _ in 0..120 {
+            pack.body_mut().linear_velocity += Vec3::NEG_Y * GRAVITY * dt;
+            let body = pack.body();
+            if body.angular_velocity.length_squared() > 1e-10 {
+                transform.rotation = (Quat::from_scaled_axis(body.angular_velocity * dt)
+                    * transform.rotation)
+                    .normalize();
+            }
+            transform.translation += body.linear_velocity * dt;
+            resolve_floor_collision(&mut transform, &mut pack, dt);
+        }
+
+        let mut max_tilt_speed = 0.0f32;
+        for _ in 0..180 {
+            pack.body_mut().linear_velocity += Vec3::NEG_Y * GRAVITY * dt;
+            let body = pack.body();
+            if body.angular_velocity.length_squared() > 1e-10 {
+                transform.rotation = (Quat::from_scaled_axis(body.angular_velocity * dt)
+                    * transform.rotation)
+                    .normalize();
+            }
+            transform.translation += body.linear_velocity * dt;
+            resolve_floor_collision(&mut transform, &mut pack, dt);
+
+            let w = pack.body().angular_velocity;
+            let tilt = w - w.dot(Vec3::Y) * Vec3::Y;
+            max_tilt_speed = max_tilt_speed.max(tilt.length());
+        }
+
+        assert!(
+            max_tilt_speed < 0.05,
+            "упаковка дрожит: угловая скорость крена {max_tilt_speed} рад/с"
+        );
+        let axis = transform.rotation * Vec3::Y;
+        assert!(axis.dot(Vec3::Y) > 0.99, "упаковка завалилась: {axis:?}");
+    }
+
     #[test]
     fn support_spans_grid_dimensions() {
         let pack = sample();
