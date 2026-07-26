@@ -1072,30 +1072,32 @@ fn is_stably_supported(manifold: &[Vec3], down: Vec3) -> bool {
         .iter()
         .map(|p| Vec2::new(p.dot(u), p.dot(v)))
         .collect();
-    let centroid = points.iter().copied().sum::<Vec2>() / points.len() as f32;
-    let mut ordered = points;
-    ordered.sort_by(|a, b| {
-        (*a - centroid)
-            .to_angle()
-            .partial_cmp(&(*b - centroid).to_angle())
-            .unwrap()
-    });
+
+    // Настоящая выпуклая оболочка, а не угловой обход вокруг центроида.
+    // Обход по углу корректен ТОЛЬКО для выпуклого набора точек; у
+    // упаковки банок из 24 точек ободов половина — внутренние (ободы
+    // средних банок), угловой обход даёт звёздчатый зигзаг, и центр масс
+    // оказывается «снаружи» части его рёбер. Устойчиво стоящая упаковка
+    // признавалась неустойчивой — выравнивание не запускалось вовсе.
+    let hull = convex_hull_2d(&points);
+    if hull.len() < 3 {
+        return false; // вырожденная (коллинеарная) опора — не плоскость
+    }
 
     // Центр масс — начало локальных координат, то есть Vec2::ZERO в этой
-    // плоскости. Он внутри опоры, если лежит по внутреннюю сторону всех
-    // рёбер обхода; `inradius` — насколько глубоко внутри (расстояние до
-    // ближайшего ребра), отрицательное значение означает «снаружи».
+    // плоскости. `inradius` — насколько глубоко он внутри оболочки
+    // (расстояние до ближайшего ребра); отрицательное — «снаружи».
     let mut inradius = f32::MAX;
-    for i in 0..ordered.len() {
-        let a = ordered[i];
-        let b = ordered[(i + 1) % ordered.len()];
+    for i in 0..hull.len() {
+        let a = hull[i];
+        let b = hull[(i + 1) % hull.len()];
         let edge = b - a;
         let len = edge.length();
         if len < 1e-9 {
             continue;
         }
-        // Знаковое расстояние от центра масс до ребра, нормированное на
-        // длину ребра — иначе длинные рёбра давали бы больший «запас».
+        // Знаковое расстояние от центра масс до ребра (оболочка обходится
+        // против часовой — внутренняя сторона даёт положительный знак).
         let signed = (edge.x * (-a.y) - edge.y * (-a.x)) / len;
         inradius = inradius.min(signed);
     }
@@ -1161,14 +1163,21 @@ fn tipping_angular_acceleration<T: Tovar>(
         .collect();
 
     // Ближайшая точка на границе опоры к проекции центра масс — и флаг,
-    // снаружи ли центр масс. Для 2 точек граница — сам отрезок между ними;
-    // для ≥3 — рёбра выпуклой оболочки, приближённые здесь центроидным
-    // многоугольником точек в порядке обхода (манифолды здесь малы и
-    // почти всегда уже выпуклы по построению — все точки одного примитива
-    // или одной грани).
-    let (closest_on_edge, outside) = if points_2d.len() == 2 {
-        let a = points_2d[0];
-        let b = points_2d[1];
+    // снаружи ли центр масс. Граница — настоящая выпуклая оболочка точек
+    // контакта: обход по углу вокруг центроида, который стоял здесь
+    // раньше, корректен только для выпуклого набора, а манифолды бывают
+    // невыпуклыми (24 точки ободов упаковки банок — половина внутренние).
+    // По звёздчатому зигзагу такого обхода центр масс «выпадал наружу», и
+    // устойчиво стоящее тело каждый кадр получало ложный опрокидывающий
+    // пинок — та самая дрожь стоящей упаковки. Коллинеарный набор (все
+    // точки на одной линии — оболочка вырождается в отрезок) обрабатываем
+    // как отрезок.
+    let hull = convex_hull_2d(&points_2d);
+    let (closest_on_edge, outside) = if hull.len() < 2 {
+        return None; // все точки совпали — не грань, а точка
+    } else if hull.len() == 2 {
+        let a = hull[0];
+        let b = hull[1];
         let ab = b - a;
         let len2 = ab.length_squared();
         let closest = if len2 < 1e-12 {
@@ -1182,24 +1191,16 @@ fn tipping_angular_acceleration<T: Tovar>(
         let outside = com_2d.distance(closest) > FLAT_REST_EPSILON;
         (closest, outside)
     } else {
-        let centroid = points_2d.iter().copied().sum::<Vec2>() / points_2d.len() as f32;
-        let mut ordered = points_2d.clone();
-        ordered.sort_by(|a, b| {
-            let angle_a = (*a - centroid).to_angle();
-            let angle_b = (*b - centroid).to_angle();
-            angle_a.partial_cmp(&angle_b).unwrap()
-        });
-
         let mut outside = false;
-        let mut best_edge: Option<(Vec2, Vec2)> = None;
+        let mut best_closest = hull[0];
         let mut best_dist = f32::MAX;
-        for i in 0..ordered.len() {
-            let a = ordered[i];
-            let b = ordered[(i + 1) % ordered.len()];
+        for i in 0..hull.len() {
+            let a = hull[i];
+            let b = hull[(i + 1) % hull.len()];
             let edge = b - a;
             let to_com = com_2d - a;
-            // Знак внешнего произведения: если для какого-то ребра центр
-            // масс справа от направления обхода — он вне многоугольника.
+            // Оболочка обходится против часовой: центр масс справа от
+            // ребра (отрицательное внешнее произведение) — вне её.
             let cross = edge.x * to_com.y - edge.y * to_com.x;
             if cross < 0.0 {
                 outside = true;
@@ -1214,22 +1215,10 @@ fn tipping_angular_acceleration<T: Tovar>(
             let dist = com_2d.distance(closest);
             if dist < best_dist {
                 best_dist = dist;
-                best_edge = Some((a, b));
+                best_closest = closest;
             }
         }
-        let closest = best_edge
-            .map(|(a, b)| {
-                let edge = b - a;
-                let len2 = edge.length_squared();
-                let t = if len2 < 1e-12 {
-                    0.0
-                } else {
-                    ((com_2d - a).dot(edge) / len2).clamp(0.0, 1.0)
-                };
-                a + edge * t
-            })
-            .unwrap_or(centroid);
-        (closest, outside)
+        (best_closest, outside)
     };
 
     if !outside {
@@ -1265,6 +1254,54 @@ fn tipping_angular_acceleration<T: Tovar>(
         delta
     };
     Some(delta)
+}
+
+/// Выпуклая оболочка набора точек на плоскости (monotone chain Эндрю),
+/// обход против часовой стрелки. Коллинеарные и совпадающие точки
+/// схлопываются: для точек на одной прямой оболочка вырождается в два
+/// конца отрезка, для совпадающих — в одну точку.
+///
+/// Нужна проверкам устойчивости ([`is_stably_supported`],
+/// [`tipping_angular_acceleration`]): их старый «многоугольник» — точки,
+/// отсортированные по углу вокруг центроида, — корректен только для
+/// выпуклого набора, а манифолды составных тел бывают невыпуклыми
+/// (ободы шести банок упаковки: 24 точки, половина внутренние).
+fn convex_hull_2d(points: &[Vec2]) -> Vec<Vec2> {
+    let mut pts: Vec<Vec2> = points.to_vec();
+    pts.sort_by(|a, b| {
+        a.x.partial_cmp(&b.x)
+            .unwrap()
+            .then(a.y.partial_cmp(&b.y).unwrap())
+    });
+    pts.dedup_by(|a, b| a.distance_squared(*b) < 1e-12);
+    if pts.len() < 3 {
+        return pts;
+    }
+
+    let cross =
+        |o: Vec2, a: Vec2, b: Vec2| (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
+
+    let mut lower: Vec<Vec2> = Vec::new();
+    for &p in &pts {
+        while lower.len() >= 2 && cross(lower[lower.len() - 2], lower[lower.len() - 1], p) <= 0.0
+        {
+            lower.pop();
+        }
+        lower.push(p);
+    }
+    let mut upper: Vec<Vec2> = Vec::new();
+    for &p in pts.iter().rev() {
+        while upper.len() >= 2 && cross(upper[upper.len() - 2], upper[upper.len() - 1], p) <= 0.0
+        {
+            upper.pop();
+        }
+        upper.push(p);
+    }
+    // Последняя точка каждой цепочки совпадает с первой точкой другой.
+    lower.pop();
+    upper.pop();
+    lower.extend(upper);
+    lower
 }
 
 /// Два взаимно перпендикулярных орта, образующих вместе с `dir` правый

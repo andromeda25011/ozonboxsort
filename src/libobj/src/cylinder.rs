@@ -15,7 +15,7 @@ use bevy::prelude::*;
 
 use crate::composite::sign_or_zero;
 use crate::rng;
-use crate::tovar::{Barcode, Face, RigidBody, Tovar};
+use crate::tovar::{Barcode, Face, RigidBody, Tovar, FLAT_REST_MIN_COS};
 
 /// Число сегментов аппроксимации боковой поверхности.
 pub const SEGMENTS: usize = 24;
@@ -268,6 +268,27 @@ impl Tovar for CylinderTovar {
     fn support(&self, dir: Vec3) -> Vec3 {
         let radial = Vec3::new(dir.x, 0.0, dir.z).normalize_or_zero() * self.radius;
         radial + Vec3::Y * (self.height / 2.0 * sign_or_zero(dir.y))
+    }
+
+    /// Эталонный манифолд цилиндра — аналитически, как у
+    /// цилиндра-примитива составных тел (`Primitive::support_points`):
+    /// на торце — 4 точки обода опорного торца (настоящий радиус, а не
+    /// вписанный квадрат граней), на боку — два конца контактной
+    /// образующей (одна серединная точка не удерживала бы качание вдоль
+    /// оси и скакала бы на край торца при малейшем наклоне).
+    fn support_points_unfiltered(&self, dir: Vec3) -> Vec<Vec3> {
+        let hy = Vec3::Y * (self.height / 2.0);
+        if dir.y.abs() < FLAT_REST_MIN_COS {
+            let radial = Vec3::new(dir.x, 0.0, dir.z).normalize_or_zero() * self.radius;
+            return vec![radial - hy, radial + hy];
+        }
+        let cap = hy * dir.y.signum();
+        vec![
+            cap + Vec3::X * self.radius,
+            cap - Vec3::X * self.radius,
+            cap + Vec3::Z * self.radius,
+            cap - Vec3::Z * self.radius,
+        ]
     }
 
     /// Сплошной цилиндр: I_y = m·r²/2, I_x = I_z = m·(3r² + h²)/12;
