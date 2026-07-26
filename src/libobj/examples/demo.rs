@@ -15,6 +15,7 @@
 //!   I — вывести в консоль грани и состояние штрих-кода
 
 use bevy::ecs::component::Mutable;
+use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 use libobj::{
     BundleTovar, CanPackTovar, CanisterTovar, CylinderFactory, CylinderTovar, DumbbellTovar,
@@ -22,9 +23,27 @@ use libobj::{
     ScanError, TableTovar, Tovar, TovarFactory, TovarKind, TovarPhysicsPlugin, TubusTovar,
 };
 
+/// Цвет фона сцены; он же — цвет тумана вдали (туман «растворяет» края
+/// пола в фоне, а не обрезает их).
+const BACKDROP: Color = Color::srgb(0.09, 0.10, 0.13);
+
 fn main() {
     App::new()
-        .add_plugins(DefaultPlugins)
+        .add_plugins(DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window {
+                title: "libobj — сортировка посылок".into(),
+                ..default()
+            }),
+            ..default()
+        }))
+        .insert_resource(ClearColor(BACKDROP))
+        // Мягкая холодная подсветка теней: без неё тени от единственного
+        // источника света проваливаются в чёрное.
+        .insert_resource(AmbientLight {
+            color: Color::srgb(0.72, 0.78, 0.90),
+            brightness: 220.0,
+            ..default()
+        })
         .add_plugins(TovarPhysicsPlugin::<ParallelogramTovar>::default())
         .add_plugins(TovarPhysicsPlugin::<CylinderTovar>::default())
         .add_plugins(TovarPhysicsPlugin::<LampTovar>::default())
@@ -58,30 +77,87 @@ fn setup(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut fonts: ResMut<Assets<Font>>,
 ) {
-    // Камера и свет.
+    // Камера; туман тем же цветом, что фон, — дальний край пола плавно
+    // растворяется вместо жёсткой кромки.
     commands.spawn((
         Camera3d::default(),
-        Transform::from_xyz(0.0, 4.5, 11.0).looking_at(Vec3::new(0.0, 0.8, 0.0), Vec3::Y),
+        Transform::from_xyz(0.0, 4.8, 11.5).looking_at(Vec3::new(0.0, 0.7, 0.8), Vec3::Y),
+        DistanceFog {
+            color: BACKDROP,
+            falloff: FogFalloff::Linear {
+                start: 24.0,
+                end: 55.0,
+            },
+            ..default()
+        },
     ));
+
+    // Ключевой тёплый свет с тенями и холодная заполняющая подсветка с
+    // противоположной стороны — обычная двухточечная схема, объём без
+    // пересвеченных «плоских» граней.
     commands.spawn((
         DirectionalLight {
-            illuminance: 8_000.0,
+            illuminance: 9_500.0,
+            color: Color::srgb(1.0, 0.96, 0.88),
             shadows_enabled: true,
             ..default()
         },
-        Transform::from_xyz(4.0, 8.0, 4.0).looking_at(Vec3::ZERO, Vec3::Y),
+        Transform::from_xyz(6.0, 10.0, 5.0).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+    commands.spawn((
+        PointLight {
+            intensity: 250_000.0,
+            color: Color::srgb(0.65, 0.75, 1.0),
+            range: 30.0,
+            shadows_enabled: false,
+            ..default()
+        },
+        Transform::from_xyz(-7.0, 6.0, -4.0),
     ));
 
-    // Пол.
+    // Пол: большой бетонный, край уходит в туман.
     commands.spawn((
-        Mesh3d(meshes.add(Plane3d::default().mesh().size(20.0, 20.0))),
+        Mesh3d(meshes.add(Plane3d::default().mesh().size(60.0, 60.0))),
         MeshMaterial3d(materials.add(StandardMaterial {
-            base_color: Color::srgb(0.3, 0.35, 0.3),
-            perceptual_roughness: 1.0,
+            base_color: Color::srgb(0.30, 0.31, 0.34),
+            perceptual_roughness: 0.95,
             ..default()
         })),
     ));
+
+    // «Ленты» сортировки под двумя рядами товаров: тёмные полосы, утоплены
+    // в пол (верх на 2 мм выше плоскости пола — иначе z-fighting), по краям
+    // — светящаяся янтарная разметка. Чистая декорация: физический пол
+    // остаётся y = 0.
+    let belt_material = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.13, 0.13, 0.15),
+        perceptual_roughness: 0.9,
+        ..default()
+    });
+    let marking_material = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.20, 0.16, 0.02),
+        emissive: LinearRgba::rgb(1.4, 1.05, 0.18),
+        perceptual_roughness: 0.6,
+        ..default()
+    });
+    let belt_mesh = meshes.add(Cuboid::new(14.0, 0.05, 1.9));
+    let marking_mesh = meshes.add(Cuboid::new(14.0, 0.02, 0.06));
+    for row_z in [0.0, 2.5] {
+        commands.spawn((
+            Mesh3d(belt_mesh.clone()),
+            MeshMaterial3d(belt_material.clone()),
+            Transform::from_xyz(0.0, -0.023, row_z),
+        ));
+        for side in [-1.0f32, 1.0] {
+            commands.spawn((
+                Mesh3d(marking_mesh.clone()),
+                MeshMaterial3d(marking_material.clone()),
+                Transform::from_xyz(0.0, -0.006, row_z + side * 0.98),
+            ));
+        }
+    }
 
     // Простые товары создают абстрактные фабрики: коробка, конверт
     // (высота стремится к нулю) и цилиндр. Штрих-код у каждого — на
@@ -171,22 +247,55 @@ fn setup(
         Transform::from_xyz(4.4, 1.5, 2.5),
     );
 
-    // Подсказка на экране.
-    commands.spawn((
-        Text::new(
-            "R — manipulate (вращение вокруг Y, 5% шанс повредить код)\n\
-             T — manipulate (вращение вокруг X)\n\
-             N — noise (толчок в сторону)\n\
-             S — scan (считать штрих-код: он должен быть наверху)\n\
-             Пробел — стоп, I — инфо о гранях и штрих-коде",
-        ),
-        Node {
-            position_type: PositionType::Absolute,
-            top: Val::Px(12.0),
-            left: Val::Px(12.0),
-            ..default()
-        },
-    ));
+    // Подсказка на экране. Дефолтный шрифт Bevy не содержит кириллических
+    // глифов — русский текст рисовался квадратами, поэтому в пример вшит
+    // DejaVu Sans (свободная лицензия Bitstream Vera, файл рядом с
+    // примером).
+    let font = fonts.add(
+        Font::try_from_bytes(include_bytes!("assets/fonts/DejaVuSans.ttf").to_vec())
+            .expect("DejaVuSans.ttf — валидный TTF"),
+    );
+
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                top: Val::Px(14.0),
+                left: Val::Px(14.0),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(7.0),
+                padding: UiRect::axes(Val::Px(16.0), Val::Px(12.0)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.03, 0.04, 0.07, 0.78)),
+            BorderRadius::all(Val::Px(10.0)),
+        ))
+        .with_children(|panel| {
+            panel.spawn((
+                Text::new("libobj — сортировка посылок"),
+                TextFont {
+                    font: font.clone(),
+                    font_size: 21.0,
+                    ..default()
+                },
+                TextColor(Color::srgb(1.0, 0.84, 0.35)),
+            ));
+            panel.spawn((
+                Text::new(
+                    "R — повернуть вокруг вертикали (5% шанс повредить код)\n\
+                     T — повернуть вокруг горизонтали\n\
+                     N — толчок в случайную сторону\n\
+                     S — сканировать штрих-код (код должен смотреть вверх)\n\
+                     Пробел — остановить всё,  I — грани и код в консоль",
+                ),
+                TextFont {
+                    font,
+                    font_size: 15.0,
+                    ..default()
+                },
+                TextColor(Color::srgb(0.90, 0.92, 0.95)),
+            ));
+        });
 }
 
 /// Угловая скорость manipulate, рад/с.
