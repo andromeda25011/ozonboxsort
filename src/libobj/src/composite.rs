@@ -46,6 +46,22 @@ pub enum Primitive {
     },
 }
 
+/// Знак `x`, но на нуле — ноль (в отличие от [`f32::signum`], который на
+/// `0.0` возвращает `1.0`).
+///
+/// Нужен опорным функциям: у цилиндра при строго горизонтальном `dir`
+/// (`dir.y == 0` — тело лежит ровно на боку) `signum` дал бы `+1` и увёл
+/// бы опорную точку на верхний торец вместо середины образующей. Это
+/// завышает глубину проникновения в пол и даёт неверное плечо `r` в
+/// импульсной формуле удара.
+pub(crate) fn sign_or_zero(x: f32) -> f32 {
+    if x == 0.0 {
+        0.0
+    } else {
+        x.signum()
+    }
+}
+
 impl Primitive {
     pub fn volume(&self) -> f32 {
         match self {
@@ -105,9 +121,9 @@ impl Primitive {
             Primitive::Cuboid { center, half } => {
                 *center
                     + Vec3::new(
-                        half.x * dir.x.signum(),
-                        half.y * dir.y.signum(),
-                        half.z * dir.z.signum(),
+                        half.x * sign_or_zero(dir.x),
+                        half.y * sign_or_zero(dir.y),
+                        half.z * sign_or_zero(dir.z),
                     )
             }
             Primitive::Cylinder {
@@ -116,7 +132,7 @@ impl Primitive {
                 height,
             } => {
                 let radial = Vec3::new(dir.x, 0.0, dir.z).normalize_or_zero() * *radius;
-                *center + radial + Vec3::Y * (height / 2.0 * dir.y.signum())
+                *center + radial + Vec3::Y * (height / 2.0 * sign_or_zero(dir.y))
             }
         }
     }
@@ -634,6 +650,37 @@ mod tests {
         let s = shape.support(Vec3::new(1.0, 0.0, 1.0).normalize());
         assert!((Vec2::new(s.x, s.z).length() - 0.5).abs() < 1e-5);
         assert!((shape.support(Vec3::Y).y - 0.5).abs() < 1e-5);
+    }
+
+    /// Регрессия: при строго горизонтальном `dir` (`dir.y == 0` — тело
+    /// лежит ровно на боку) опорная точка цилиндра-примитива бралась через
+    /// `f32::signum`, который на нуле даёт `+1.0`, и уезжала на верхний
+    /// торец вместо середины образующей. У тубуса и гантели именно этим
+    /// местом считается контакт с полом при укладке на бок.
+    #[test]
+    fn support_on_exactly_horizontal_dir_stays_on_generatrix() {
+        let cyl = Primitive::Cylinder {
+            center: Vec3::ZERO,
+            radius: 0.5,
+            height: 2.0,
+        };
+        for dir in [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z] {
+            let s = cyl.support(dir);
+            assert!(s.y.abs() < 1e-6, "опора при {dir:?} уехала на торец: {s:?}");
+            assert!((Vec2::new(s.x, s.z).length() - 0.5).abs() < 1e-5, "{s:?}");
+        }
+        // Осмысленный знак по-прежнему учитывается.
+        assert!((cyl.support(Vec3::Y).y - 1.0).abs() < 1e-6);
+        assert!((cyl.support(Vec3::NEG_Y).y + 1.0).abs() < 1e-6);
+
+        // У кубоида нулевая компонента направления больше не смещает
+        // опору в произвольный угол — она остаётся в центре грани.
+        let cub = Primitive::Cuboid {
+            center: Vec3::ZERO,
+            half: Vec3::splat(0.5),
+        };
+        let s = cub.support(Vec3::X);
+        assert!((s - Vec3::new(0.5, 0.0, 0.0)).length() < 1e-6, "{s:?}");
     }
 
     #[test]

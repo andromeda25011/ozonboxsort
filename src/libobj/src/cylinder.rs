@@ -13,6 +13,7 @@ use bevy::light::{NotShadowCaster, NotShadowReceiver};
 use bevy::math::primitives::{Cylinder, Rectangle as RectPrimitive};
 use bevy::prelude::*;
 
+use crate::composite::sign_or_zero;
 use crate::rng;
 use crate::tovar::{Barcode, Face, RigidBody, Tovar};
 
@@ -266,7 +267,7 @@ impl Tovar for CylinderTovar {
     /// бока (а не по вершинам сегментной аппроксимации).
     fn support(&self, dir: Vec3) -> Vec3 {
         let radial = Vec3::new(dir.x, 0.0, dir.z).normalize_or_zero() * self.radius;
-        radial + Vec3::Y * (self.height / 2.0 * dir.y.signum())
+        radial + Vec3::Y * (self.height / 2.0 * sign_or_zero(dir.y))
     }
 
     /// Сплошной цилиндр: I_y = m·r²/2, I_x = I_z = m·(3r² + h²)/12;
@@ -365,6 +366,29 @@ mod tests {
                 assert!(barcode.normal.dot(face.normal) > 0.95);
             }
         }
+    }
+
+    /// Регрессия: у цилиндра, лежащего ровно на боку, направление «вниз»
+    /// строго горизонтально (`dir.y == 0`). Раньше опорная точка бралась
+    /// через `f32::signum`, который на нуле возвращает `+1.0`, — и опора
+    /// уезжала на верхний торец (`y = +h/2`) вместо середины образующей.
+    /// Это завышало глубину проникновения в пол и давало неверное плечо
+    /// `r` в импульсной формуле удара.
+    #[test]
+    fn support_on_exactly_horizontal_dir_stays_on_generatrix() {
+        let t = sample();
+        for dir in [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z] {
+            let s = t.support(dir);
+            assert!(
+                s.y.abs() < 1e-6,
+                "опора при горизонтальном {dir:?} уехала на торец: {s:?}"
+            );
+            // По радиусу опора при этом на боковой поверхности.
+            assert!((Vec2::new(s.x, s.z).length() - RADIUS).abs() < 1e-5, "{s:?}");
+        }
+        // Знак по-прежнему работает, когда он осмыслен.
+        assert!((t.support(Vec3::Y).y - HEIGHT / 2.0).abs() < 1e-6);
+        assert!((t.support(Vec3::NEG_Y).y + HEIGHT / 2.0).abs() < 1e-6);
     }
 
     #[test]
