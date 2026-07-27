@@ -266,9 +266,64 @@ impl Plugin for PreviewOverlayPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             Update,
-            (turntable, fit_preview_viewport, apply_preview_layer),
+            (
+                turntable,
+                fit_preview_viewport,
+                apply_preview_layer,
+                log_preview_state,
+            ),
         );
     }
+}
+
+/// Диагностика встроенного превью: раз в секунду печатает, сколько сущностей
+/// превью живо, размечены ли потомки слоем и какой прямоугольник у камеры.
+///
+/// Нужна, пока превью не заработало стабильно: по логу видно, на каком шаге
+/// всё ломается — сущности не создались, создались и умерли, или живы, но
+/// камера рисует не туда.
+fn log_preview_state(
+    time: Res<Time>,
+    mut next_report: Local<f32>,
+    overlay: Query<Entity, With<PreviewOverlay>>,
+    subjects: Query<Entity, (With<PreviewSubject>, With<PreviewOverlay>)>,
+    children: Query<&Children>,
+    layered: Query<(), With<RenderLayers>>,
+    cameras: Query<(&Camera, &PreviewViewport)>,
+) {
+    let now = time.elapsed_secs();
+    if now < *next_report {
+        return;
+    }
+    *next_report = now + 1.0;
+
+    let overlay_count = overlay.iter().count();
+    if overlay_count == 0 {
+        return;
+    }
+
+    let mut descendants = 0;
+    let mut with_layer = 0;
+    for root in &subjects {
+        for d in children.iter_descendants(root) {
+            descendants += 1;
+            if layered.get(d).is_ok() {
+                with_layer += 1;
+            }
+        }
+    }
+
+    let viewport = cameras
+        .iter()
+        .next()
+        .and_then(|(camera, _)| camera.viewport.as_ref())
+        .map(|v| format!("{:?}+{:?}", v.physical_position, v.physical_size))
+        .unwrap_or_else(|| "нет".into());
+
+    info!(
+        "превью: сущностей {overlay_count}, потомков товара {descendants} \
+         (со слоем {with_layer}), прямоугольник камеры {viewport}",
+    );
 }
 
 /// Метка всех сущностей встроенного превью ([`spawn_preview_overlay`]):
@@ -488,16 +543,26 @@ fn fit_preview_viewport(
     let Ok(window) = windows.single() else {
         return;
     };
-    let size = Vec2::new(window.width(), window.height()) * window.scale_factor();
+    // Физические пиксели берутся у окна напрямую: `Viewport` задаётся именно
+    // в них, а пересчёт логических через `scale_factor` вручную — лишний
+    // источник расхождения на HiDPI.
+    let size = UVec2::new(window.physical_width(), window.physical_height());
+    if size.x == 0 || size.y == 0 {
+        return; // свёрнутое окно — прямоугольник считать не по чему
+    }
 
     for (mut camera, fraction) in &mut cameras {
-        let physical = (size * fraction.0).max(Vec2::ONE).as_uvec2();
         let margin = (16.0 * window.scale_factor()) as u32;
 
-        // Правый верхний угол с отступом от края. `saturating_sub` — чтобы в
-        // окне уже́ самого превью прямоугольник прижался к левому краю, а не
-        // ушёл в переполнение u32.
-        let x = (size.x as u32).saturating_sub(physical.x + margin);
+        // Размер картинки ограничен окном за вычетом полей: иначе на узком
+        // окне прямоугольник вылез бы за край, и камера не нарисовала бы
+        // ничего.
+        let max = size.saturating_sub(UVec2::splat(margin * 2)).max(UVec2::ONE);
+        let want = (size.as_vec2() * fraction.0).as_uvec2();
+        let physical = want.min(max).max(UVec2::ONE);
+
+        // Правый верхний угол с отступом от края.
+        let x = size.x.saturating_sub(physical.x + margin);
         camera.viewport = Some(bevy::camera::Viewport {
             physical_position: UVec2::new(x, margin),
             physical_size: physical,
