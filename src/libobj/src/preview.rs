@@ -264,7 +264,10 @@ pub struct PreviewOverlayPlugin;
 
 impl Plugin for PreviewOverlayPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (turntable, fit_preview_viewport));
+        app.add_systems(
+            Update,
+            (turntable, fit_preview_viewport, apply_preview_layer),
+        );
     }
 }
 
@@ -409,40 +412,45 @@ pub fn spawn_preview_overlay(
         .id();
     tovar.spawn_visual(root, commands, meshes, materials);
 
-    // Слой рендера НЕ наследуется от родителя: `check_visibility` читает
-    // `RenderLayers` на самой сущности, а меши корпуса и наклейки их не
-    // ставят (`spawn_visual` ничего не знает про превью). Без этого товар
-    // из превью торчал бы посреди основной сцены. Метка `PreviewOverlay`
-    // здесь же — иначе `despawn_preview_overlay` не снял бы детей.
-    commands.queue(TagPreviewDescendants(root));
+    // Слой рендера детям проставит система `apply_preview_layer`: здесь их
+    // ещё нет — `spawn_visual` создаёт их через тот же буфер команд, а
+    // связь `Children` появляется только после его применения к миру.
 }
 
-/// Отложенная команда: проставляет всем потомкам `root` слой рендера превью
-/// и метку [`PreviewOverlay`].
+/// Проставляет слой рендера превью потомкам его корня.
 ///
-/// Отложенная — потому что на момент вызова дети ещё не существуют: их
-/// создаёт `spawn_visual` через тот же буфер команд, и увидеть их можно
-/// только после его применения к миру.
-struct TagPreviewDescendants(Entity);
-
-impl Command for TagPreviewDescendants {
-    fn apply(self, world: &mut World) {
-        let mut stack = vec![self.0];
-        let mut tagged = Vec::new();
-        while let Some(entity) = stack.pop() {
-            if let Some(children) = world.get::<Children>(entity) {
-                // Список детей собирается в вектор до обхода: он заимствует
-                // мир, а ниже мир нужен изменяемо (`get_entity_mut`).
-                // `Children::iter` (из `RelationshipTarget`) отдаёт `Entity`
-                // по значению — `copied()` здесь не нужен.
-                let kids: Vec<Entity> = children.iter().collect();
-                stack.extend(kids.iter().copied());
-                tagged.extend(kids);
-            }
-        }
-        for entity in tagged {
-            if let Ok(mut e) = world.get_entity_mut(entity) {
-                e.insert((RenderLayers::layer(PREVIEW_LAYER), PreviewOverlay));
+/// Слой НЕ наследуется: `check_visibility` читает `RenderLayers` на самой
+/// сущности, а меши корпуса и наклейки их не ставят — `spawn_visual` ничего
+/// не знает про превью и одинаково работает и для сцены, и для карточки. Без
+/// этой системы товар из превью торчал бы посреди основной сцены, а
+/// превью-камера (она видит только свой слой) его бы не показывала.
+///
+/// Отдельной системой, а не командой при спавне: на момент `spawn_preview_overlay`
+/// детей ещё нет — их создаёт `spawn_visual` через тот же буфер команд, и
+/// связь `Children` появляется только после применения буфера к миру.
+/// Система же запускается на следующем шаге `Update`, когда иерархия готова.
+///
+/// Метку [`PreviewOverlay`] потомкам не ставит: `despawn` рекурсивен и
+/// снимает поддерево целиком, так что помеченный ребёнок означал бы второй
+/// `despawn` по уже удалённой сущности — Bevy отвечает на это ошибкой
+/// «entity does not exist».
+fn apply_preview_layer(
+    mut commands: Commands,
+    // Именно `PreviewOverlay`, а не `PreviewSubject`: последний есть и у
+    // товара в отдельном окне ([`Tovar::preview`]), где слоёв нет вовсе и
+    // разметка загнала бы товар на слой, невидимый тамошней камере.
+    roots: Query<Entity, (With<PreviewSubject>, With<PreviewOverlay>)>,
+    children: Query<&Children>,
+    already: Query<(), With<RenderLayers>>,
+) {
+    for root in &roots {
+        for descendant in children.iter_descendants(root) {
+            // Уже размеченные пропускаем: система идёт каждый кадр, а
+            // повторная вставка компонента дёргала бы ECS впустую.
+            if already.get(descendant).is_err() {
+                commands
+                    .entity(descendant)
+                    .insert(RenderLayers::layer(PREVIEW_LAYER));
             }
         }
     }
