@@ -431,10 +431,11 @@ impl Command for TagPreviewDescendants {
         let mut tagged = Vec::new();
         while let Some(entity) = stack.pop() {
             if let Some(children) = world.get::<Children>(entity) {
-                // `Children` дерефается в `[Entity]`, поэтому итератор отдаёт
-                // ссылки — их надо скопировать, иначе заимствование мира
-                // пережило бы `world.get_entity_mut` ниже.
-                let kids: Vec<Entity> = children.iter().copied().collect();
+                // Список детей собирается в вектор до обхода: он заимствует
+                // мир, а ниже мир нужен изменяемо (`get_entity_mut`).
+                // `Children::iter` (из `RelationshipTarget`) отдаёт `Entity`
+                // по значению — `copied()` здесь не нужен.
+                let kids: Vec<Entity> = children.iter().collect();
                 stack.extend(kids.iter().copied());
                 tagged.extend(kids);
             }
