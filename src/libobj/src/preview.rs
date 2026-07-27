@@ -1,0 +1,811 @@
+//! Превью одного товара: окно Bevy, в котором объект показан сам по себе —
+//! как карточка в каталоге, а не как участник сцены сортировки.
+//!
+//! Отличия от демо ([`examples/demo.rs`](../../examples/demo.rs)), где
+//! товары падают на пол и ими управляет пользователь:
+//!
+//! - объект ровно один, и он в центре кадра;
+//! - камера не фиксированная, а подобрана под габариты именно этого товара
+//!   ([`Tovar::bounding_radius`]) — и мелкий конверт, и стол занимают кадр
+//!   одинаково;
+//! - физики нет: товар висит в центре и медленно поворачивается вокруг
+//!   вертикали, показывая все грани и штрих-код. Ронять его на пол
+//!   бессмысленно — превью должно показать товар, а не его падение;
+//! - подпись с характеристиками (масса, габариты, состояние штрих-кода).
+//!
+//! Точка входа — [`Tovar::preview`]; здесь только внутренняя кухня.
+
+use bevy::camera::visibility::RenderLayers;
+use bevy::pbr::{DistanceFog, FogFalloff};
+use bevy::prelude::*;
+
+use crate::tovar::{Face, Tovar};
+
+/// Цвет фона превью; он же — цвет тумана вдали, чтобы край подиума
+/// растворялся в фоне, а не обрывался кромкой. Тот же, что в демо.
+pub const PREVIEW_BACKDROP: Color = Color::srgb(0.09, 0.10, 0.13);
+
+/// Скорость вращения превью по умолчанию, рад/с: примерно один оборот за
+/// 12 секунд — достаточно медленно, чтобы разглядеть наклейку.
+pub const PREVIEW_TURN_SPEED: f32 = 0.52;
+
+/// Настройки превью.
+#[derive(Clone, Debug)]
+pub struct PreviewOptions {
+    /// Заголовок окна. `None` — имя вида товара ([`Tovar::name`]).
+    pub title: Option<String>,
+    /// Угловая скорость вращения вокруг вертикали, рад/с. `0.0` —
+    /// неподвижный товар.
+    pub turn_speed: f32,
+    /// Показывать подпись с характеристиками.
+    pub show_caption: bool,
+    /// Цвет фона.
+    pub backdrop: Color,
+}
+
+impl Default for PreviewOptions {
+    fn default() -> Self {
+        Self {
+            title: None,
+            turn_speed: PREVIEW_TURN_SPEED,
+            show_caption: true,
+            backdrop: PREVIEW_BACKDROP,
+        }
+    }
+}
+
+/// Товар, показываемый в превью: помечает сущность, которую вращает
+/// [`turntable`].
+#[derive(Component)]
+struct PreviewSubject {
+    turn_speed: f32,
+}
+
+/// Данные, которые системе `setup` нужны от товара. Сам товар в ресурс не
+/// кладётся: он `Sized + Send + Sync`, но не `Clone`, а `setup` должен
+/// забрать его по значению — поэтому едет в `Option` внутри ресурса, откуда
+/// его вынимают ровно один раз.
+#[derive(Resource)]
+struct PreviewSubjectSlot<T>(Option<T>);
+
+/// Ресурс с настройками превью.
+#[derive(Resource)]
+struct PreviewConfig(PreviewOptions);
+
+/// Собирает и запускает приложение превью. Блокирует поток до закрытия окна.
+pub fn run_preview<T: Tovar + Send + Sync + 'static>(tovar: T, options: PreviewOptions) {
+    let title = options
+        .title
+        .clone()
+        .unwrap_or_else(|| format!("libobj — {}", tovar.name()));
+    let backdrop = options.backdrop;
+
+    App::new()
+        .add_plugins(DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window {
+                title,
+                ..default()
+            }),
+            ..default()
+        }))
+        .insert_resource(ClearColor(backdrop))
+        // Та же холодная подсветка теней, что в демо: без неё затенённые
+        // грани проваливаются в чёрное и форма товара читается хуже.
+        .insert_resource(AmbientLight {
+            color: Color::srgb(0.72, 0.78, 0.90),
+            brightness: 220.0,
+            ..default()
+        })
+        .insert_resource(PreviewSubjectSlot(Some(tovar)))
+        .insert_resource(PreviewConfig(options))
+        .add_systems(Startup, setup::<T>)
+        .add_systems(Update, turntable)
+        .run();
+}
+
+/// Во сколько раз камера отодвигается дальше габаритного радиуса товара.
+/// Подобрано так, чтобы вокруг объекта оставались поля и он не упирался в
+/// края кадра при повороте самой длинной диагональю к камере.
+const CAMERA_DISTANCE_FACTOR: f32 = 3.1;
+
+/// Наклон камеры над горизонтом: три четверти сверху — видно и бок, и верх,
+/// то есть большинство мест, куда может быть наклеен штрих-код.
+const CAMERA_ELEVATION_FACTOR: f32 = 0.55;
+
+fn setup<T: Tovar + Send + Sync + 'static>(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut fonts: ResMut<Assets<Font>>,
+    mut slot: ResMut<PreviewSubjectSlot<T>>,
+    config: Res<PreviewConfig>,
+) {
+    let tovar = slot
+        .0
+        .take()
+        .expect("товар для превью кладётся в слот при запуске и берётся один раз");
+    let options = &config.0;
+
+    // Всё, что нужно для сцены и подписи, снимается с товара до того, как он
+    // уедет в сущность: дальше он будет уже недоступен по значению.
+    let radius = tovar.bounding_radius();
+    let caption = describe(&tovar);
+
+    // Поза покоя: товар показывается лежащим так, как он лёг бы на складе,
+    // а не в «сыром» виде локальных координат. Конверт, например, задан как
+    // призма с толщиной по локальной Z — без разворота он стоял бы в кадре
+    // тонкой пластиной на ребре (в демо тот же разворот делается руками при
+    // спавне).
+    let rest = resting_rotation(&tovar);
+
+    // Габариты уже в позе покоя: опорная функция спрашивается по
+    // направлениям, переведённым в локальные координаты обратным поворотом.
+    let extent = |dir: Vec3| (rest * tovar.support(rest.inverse() * dir)).dot(dir);
+    let height = extent(Vec3::Y) + extent(Vec3::NEG_Y);
+    let width = (extent(Vec3::X) + extent(Vec3::NEG_X)).max(extent(Vec3::Z) + extent(Vec3::NEG_Z));
+
+    // Камера: расстояние — от того размера, который в кадре критичнее.
+    // Считать его по габаритному радиусу нельзя: у плоского конверта радиус
+    // задаёт диагональ, и товар выходил бы крошечным, а у высокого цилиндра,
+    // наоборот, упирался бы в верх кадра. Поэтому берётся максимум ширины и
+    // высоты — с поправкой на то, что при вращении к камере поворачивается
+    // диагональ, а не сторона.
+    let framed = (width * std::f32::consts::SQRT_2).max(height).max(1e-3);
+    let distance = framed * CAMERA_DISTANCE_FACTOR;
+    commands.spawn((
+        Camera3d::default(),
+        Transform::from_xyz(
+            distance * 0.62,
+            distance * CAMERA_ELEVATION_FACTOR,
+            distance * 0.78,
+        )
+        .looking_at(Vec3::ZERO, Vec3::Y),
+        DistanceFog {
+            color: options.backdrop,
+            falloff: FogFalloff::Linear {
+                start: distance * 2.2,
+                end: distance * 6.0,
+            },
+            ..default()
+        },
+    ));
+
+    // Двухточечная схема из демо: тёплый ключевой свет с тенями и холодная
+    // заполняющая подсветка с противоположной стороны. Позиции масштабируются
+    // вместе с товаром, иначе у крупных объектов свет оказался бы внутри них.
+    commands.spawn((
+        DirectionalLight {
+            illuminance: 9_500.0,
+            color: Color::srgb(1.0, 0.96, 0.88),
+            shadows_enabled: true,
+            ..default()
+        },
+        Transform::from_xyz(distance, distance * 1.6, distance * 0.8).looking_at(Vec3::ZERO, Vec3::Y),
+    ));
+    commands.spawn((
+        PointLight {
+            // Яркость точечного света падает с квадратом расстояния, поэтому
+            // масштабируется тем же `framed`, что и сама дистанция: иначе у
+            // мелких товаров заливка пересвечивала бы, а у крупных гасла.
+            intensity: 250_000.0 * framed * framed,
+            color: Color::srgb(0.65, 0.75, 1.0),
+            range: distance * 6.0,
+            shadows_enabled: false,
+            ..default()
+        },
+        Transform::from_xyz(-distance, distance, -distance * 0.7),
+    ));
+
+    // Подиум: тёмный диск с янтарным ободком — тот же приём, что «ленты» в
+    // демо. Товар стоит НА подиуме, а не висит над ним: диск подводится ровно
+    // под нижнюю точку тела, иначе объект выглядел бы оторванным от опоры —
+    // как ошибка отрисовки, а не как витрина.
+    //
+    // Радиус диска считается от горизонтального размаха товара (`width` уже
+    // посчитан в позе покоя), а не от габаритного радиуса: у высоких тел
+    // (стол, лампа) габаритный радиус задаёт высота, и диск от него вышел бы
+    // вдвое шире кадра.
+    let podium_radius = (width / 2.0 * 1.6).max(radius * 0.35);
+    let podium_thickness = podium_radius * 0.06;
+    let bottom = -extent(Vec3::NEG_Y);
+    // Верх диска — на уровне низа товара; центр цилиндра ниже на полтолщины.
+    let podium_y = bottom - podium_thickness / 2.0;
+
+    commands.spawn((
+        Mesh3d(meshes.add(Cylinder::new(podium_radius, podium_thickness))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgb(0.13, 0.13, 0.15),
+            perceptual_roughness: 0.9,
+            ..default()
+        })),
+        Transform::from_xyz(0.0, podium_y, 0.0),
+    ));
+    commands.spawn((
+        Mesh3d(meshes.add(Torus::new(
+            podium_radius * 0.985,
+            podium_radius * 1.015,
+        ))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgb(0.20, 0.16, 0.02),
+            emissive: LinearRgba::rgb(1.4, 1.05, 0.18),
+            perceptual_roughness: 0.6,
+            ..default()
+        })),
+        Transform::from_xyz(0.0, podium_y + podium_thickness / 2.0, 0.0),
+    ));
+
+    // Сам товар: стоит в позе покоя и вращается вокруг вертикали.
+    // В отличие от `spawn`, товар НЕ становится компонентом сущности —
+    // физика в превью не нужна, и в сцене нет ни пола, ни плагина, который
+    // стал бы его двигать.
+    let root = commands
+        .spawn((
+            Transform::from_rotation(rest),
+            Visibility::default(),
+            PreviewSubject {
+                turn_speed: options.turn_speed,
+            },
+        ))
+        .id();
+    tovar.spawn_visual(root, &mut commands, &mut meshes, &mut materials);
+
+    if options.show_caption {
+        spawn_caption(&mut commands, &mut fonts, &caption);
+    }
+}
+
+/// Плагин встроенного превью: вращает товар на подиуме и держит
+/// прямоугольник превью-камеры подогнанным под окно.
+///
+/// Нужен только тем приложениям, которые показывают превью внутри своей
+/// сцены ([`spawn_preview_overlay`]). Отдельному окну [`Tovar::preview`] он
+/// не требуется — там те же системы регистрируются самостоятельно.
+pub struct PreviewOverlayPlugin;
+
+impl Plugin for PreviewOverlayPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Update, (turntable, fit_preview_viewport));
+    }
+}
+
+/// Метка всех сущностей встроенного превью ([`spawn_preview_overlay`]):
+/// по ней превью целиком снимается со сцены одним запросом.
+#[derive(Component)]
+pub struct PreviewOverlay;
+
+/// Слой рендера, на котором живёт встроенное превью.
+///
+/// Превью-камера видит ТОЛЬКО этот слой, а основная камера сцены — только
+/// слой по умолчанию. Иначе товар из превью торчал бы посреди основной сцены
+/// (он стоит в начале координат, где обычно уже что-то есть), а объекты сцены
+/// лезли бы в кадр превью.
+pub const PREVIEW_LAYER: usize = 7;
+
+/// Показывает превью товара **внутри уже работающего приложения**: поверх
+/// текущей сцены, в правом верхнем углу, отдельной камерой на своём слое
+/// рендера.
+///
+/// В отличие от [`Tovar::preview`], которое поднимает собственное окно и
+/// блокирует поток до его закрытия, этот вариант ничего не блокирует и
+/// снимается вызовом [`despawn_preview_overlay`] — им можно открывать и
+/// закрывать превью по нажатию клавиши, не выходя из основной сцены.
+///
+/// Товар передаётся по ссылке и остаётся у вызывающего: в превью уезжает
+/// только его визуальное представление ([`Tovar::spawn_visual`]), поэтому
+/// объект может продолжать жить в сцене своей физической жизнью.
+///
+/// `viewport` — доля ширины и высоты окна, которую занимает картинка превью.
+pub fn spawn_preview_overlay(
+    tovar: &dyn Tovar,
+    viewport: Vec2,
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    options: &PreviewOptions,
+) {
+    let layers = RenderLayers::layer(PREVIEW_LAYER);
+
+    let radius = tovar.bounding_radius();
+    let rest = resting_rotation(tovar);
+    let extent = |dir: Vec3| (rest * tovar.support(rest.inverse() * dir)).dot(dir);
+    let height = extent(Vec3::Y) + extent(Vec3::NEG_Y);
+    let width = (extent(Vec3::X) + extent(Vec3::NEG_X)).max(extent(Vec3::Z) + extent(Vec3::NEG_Z));
+    let framed = (width * std::f32::consts::SQRT_2).max(height).max(1e-3);
+    let distance = framed * CAMERA_DISTANCE_FACTOR;
+
+    // Камера превью рисуется ПОВЕРХ основной (`order` больше) и в свой
+    // прямоугольник в углу экрана. `clear_color` непрозрачный — иначе сквозь
+    // превью просвечивала бы основная сцена.
+    commands.spawn((
+        Camera3d::default(),
+        Camera {
+            order: 1,
+            clear_color: ClearColorConfig::Custom(options.backdrop),
+            ..default()
+        },
+        // Сам прямоугольник (`Camera::viewport`) выставляет система
+        // `fit_preview_viewport`: Bevy ждёт пиксели, а размер окна на момент
+        // спавна ещё не обязан быть известен — и меняется при ресайзе.
+        PreviewViewport(viewport),
+        Transform::from_xyz(
+            distance * 0.62,
+            distance * CAMERA_ELEVATION_FACTOR,
+            distance * 0.78,
+        )
+        .looking_at(Vec3::ZERO, Vec3::Y),
+        layers.clone(),
+        PreviewOverlay,
+    ));
+
+    // Свет — тот же двухточечный, но на слое превью: свет основной сцены
+    // сюда не достаёт, товар без него был бы чёрным силуэтом.
+    commands.spawn((
+        DirectionalLight {
+            illuminance: 9_500.0,
+            color: Color::srgb(1.0, 0.96, 0.88),
+            shadows_enabled: false,
+            ..default()
+        },
+        Transform::from_xyz(distance, distance * 1.6, distance * 0.8)
+            .looking_at(Vec3::ZERO, Vec3::Y),
+        layers.clone(),
+        PreviewOverlay,
+    ));
+    commands.spawn((
+        PointLight {
+            intensity: 250_000.0 * framed * framed,
+            color: Color::srgb(0.65, 0.75, 1.0),
+            range: distance * 6.0,
+            shadows_enabled: false,
+            ..default()
+        },
+        Transform::from_xyz(-distance, distance, -distance * 0.7),
+        layers.clone(),
+        PreviewOverlay,
+    ));
+
+    // Подиум — как в отдельном окне.
+    let podium_radius = (width / 2.0 * 1.6).max(radius * 0.35);
+    let podium_thickness = podium_radius * 0.06;
+    let podium_y = -extent(Vec3::NEG_Y) - podium_thickness / 2.0;
+    commands.spawn((
+        Mesh3d(meshes.add(Cylinder::new(podium_radius, podium_thickness))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgb(0.13, 0.13, 0.15),
+            perceptual_roughness: 0.9,
+            ..default()
+        })),
+        Transform::from_xyz(0.0, podium_y, 0.0),
+        layers.clone(),
+        PreviewOverlay,
+    ));
+    commands.spawn((
+        Mesh3d(meshes.add(Torus::new(
+            podium_radius * 0.985,
+            podium_radius * 1.015,
+        ))),
+        MeshMaterial3d(materials.add(StandardMaterial {
+            base_color: Color::srgb(0.20, 0.16, 0.02),
+            emissive: LinearRgba::rgb(1.4, 1.05, 0.18),
+            perceptual_roughness: 0.6,
+            ..default()
+        })),
+        Transform::from_xyz(0.0, podium_y + podium_thickness / 2.0, 0.0),
+        layers.clone(),
+        PreviewOverlay,
+    ));
+
+    // Сам товар в позе покоя, вращается той же системой `turntable`.
+    let root = commands
+        .spawn((
+            Transform::from_rotation(rest),
+            Visibility::default(),
+            PreviewSubject {
+                turn_speed: options.turn_speed,
+            },
+            layers,
+            PreviewOverlay,
+        ))
+        .id();
+    tovar.spawn_visual(root, commands, meshes, materials);
+
+    // Слой рендера НЕ наследуется от родителя: `check_visibility` читает
+    // `RenderLayers` на самой сущности, а меши корпуса и наклейки их не
+    // ставят (`spawn_visual` ничего не знает про превью). Без этого товар
+    // из превью торчал бы посреди основной сцены. Метка `PreviewOverlay`
+    // здесь же — иначе `despawn_preview_overlay` не снял бы детей.
+    commands.queue(TagPreviewDescendants(root));
+}
+
+/// Отложенная команда: проставляет всем потомкам `root` слой рендера превью
+/// и метку [`PreviewOverlay`].
+///
+/// Отложенная — потому что на момент вызова дети ещё не существуют: их
+/// создаёт `spawn_visual` через тот же буфер команд, и увидеть их можно
+/// только после его применения к миру.
+struct TagPreviewDescendants(Entity);
+
+impl Command for TagPreviewDescendants {
+    fn apply(self, world: &mut World) {
+        let mut stack = vec![self.0];
+        let mut tagged = Vec::new();
+        while let Some(entity) = stack.pop() {
+            if let Some(children) = world.get::<Children>(entity) {
+                // `Children` дерефается в `[Entity]`, поэтому итератор отдаёт
+                // ссылки — их надо скопировать, иначе заимствование мира
+                // пережило бы `world.get_entity_mut` ниже.
+                let kids: Vec<Entity> = children.iter().copied().collect();
+                stack.extend(kids.iter().copied());
+                tagged.extend(kids);
+            }
+        }
+        for entity in tagged {
+            if let Ok(mut e) = world.get_entity_mut(entity) {
+                e.insert((RenderLayers::layer(PREVIEW_LAYER), PreviewOverlay));
+            }
+        }
+    }
+}
+
+/// Убирает встроенное превью со сцены целиком — вместе с камерой, светом,
+/// подиумом и товаром.
+///
+/// Возвращает `true`, если превью было открыто (то есть вызов что-то снял).
+pub fn despawn_preview_overlay(
+    commands: &mut Commands,
+    query: &Query<Entity, With<PreviewOverlay>>,
+) -> bool {
+    let mut removed = false;
+    for entity in query.iter() {
+        commands.entity(entity).despawn();
+        removed = true;
+    }
+    removed
+}
+
+/// Доля окна, которую занимает картинка встроенного превью.
+#[derive(Component)]
+struct PreviewViewport(Vec2);
+
+/// Подгоняет прямоугольник превью-камеры под текущий размер окна.
+///
+/// Считать его один раз при спавне нельзя: на этот момент размер окна ещё не
+/// обязан быть известен, а при ресайзе прямоугольник в пикселях разъехался бы
+/// с окном — превью либо уползло бы за край, либо оставило чёрную полосу.
+fn fit_preview_viewport(
+    windows: Query<&Window>,
+    mut cameras: Query<(&mut Camera, &PreviewViewport)>,
+) {
+    let Ok(window) = windows.single() else {
+        return;
+    };
+    let size = Vec2::new(window.width(), window.height()) * window.scale_factor();
+
+    for (mut camera, fraction) in &mut cameras {
+        let physical = (size * fraction.0).max(Vec2::ONE).as_uvec2();
+        let margin = (16.0 * window.scale_factor()) as u32;
+
+        // Правый верхний угол с отступом от края. `saturating_sub` — чтобы в
+        // окне уже́ самого превью прямоугольник прижался к левому краю, а не
+        // ушёл в переполнение u32.
+        let x = (size.x as u32).saturating_sub(physical.x + margin);
+        camera.viewport = Some(bevy::camera::Viewport {
+            physical_position: UVec2::new(x, margin),
+            physical_size: physical,
+            ..default()
+        });
+    }
+}
+
+/// Поворот из локальных координат товара в позу покоя — как товар лежал бы
+/// на складе.
+///
+/// Ищется та плоская грань, на которую тело легло бы устойчивее всего, и
+/// поворотом её нормаль ставится вниз. За «устойчивее всего» принимается
+/// наибольшая площадь грани: чем шире опора, тем меньше шансов, что тело с
+/// неё перевалится. Именно эту роль в демо играет ручной
+/// `Quat::from_rotation_x(FRAC_PI_2)` для коробки и конверта — здесь тот же
+/// разворот выводится из геометрии, а не задаётся руками, поэтому работает
+/// и для форм, которых в демо нет.
+///
+/// Грани-аппроксимации кривизны (сегменты боковины цилиндра) кандидатами не
+/// считаются: цилиндр не «лежит на сегменте», он либо стоит на торце, либо
+/// катится по образующей — ставить его на грань-сегмент значило бы выбрать
+/// случайный угол поворота вокруг оси. Если плоских граней нет вовсе, поза
+/// остаётся исходной.
+fn resting_rotation(tovar: &dyn Tovar) -> Quat {
+    let widest = tovar
+        .faces()
+        .iter()
+        .filter(|f| !f.curved_approximation)
+        .max_by(|a, b| {
+            face_area(a)
+                .partial_cmp(&face_area(b))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
+
+    match widest {
+        // Нормаль опорной грани — вниз: тело ложится на неё.
+        Some(face) => Quat::from_rotation_arc(face.normal.normalize_or_zero(), Vec3::NEG_Y),
+        None => Quat::IDENTITY,
+    }
+}
+
+/// Площадь грани-четырёхугольника: сумма площадей двух треугольников.
+fn face_area(face: &Face) -> f32 {
+    let [a, b, c, d] = face.vertices;
+    let abc = (b - a).cross(c - a).length();
+    let acd = (c - a).cross(d - a).length();
+    (abc + acd) / 2.0
+}
+
+/// Медленно поворачивает товар вокруг мировой вертикали, чтобы за один
+/// оборот показать все его грани и наклейку.
+fn turntable(time: Res<Time>, mut query: Query<(&mut Transform, &PreviewSubject)>) {
+    for (mut transform, subject) in &mut query {
+        transform.rotate_y(subject.turn_speed * time.delta_secs());
+    }
+}
+
+/// Характеристики товара для подписи: имя, масса, габариты, состояние
+/// штрих-кода.
+fn describe(tovar: &dyn Tovar) -> Caption {
+    // Габариты — размах опорной функции по трём осям: то же, чем меряется
+    // товар на складе (описанный параллелепипед), а не сумма размеров
+    // отдельных примитивов.
+    let size = Vec3::new(
+        tovar.support(Vec3::X).x - tovar.support(Vec3::NEG_X).x,
+        tovar.support(Vec3::Y).y - tovar.support(Vec3::NEG_Y).y,
+        tovar.support(Vec3::Z).z - tovar.support(Vec3::NEG_Z).z,
+    );
+    let barcode = tovar.barcode();
+    let face = tovar
+        .faces()
+        .get(barcode.face_index)
+        .map(|f| f.name)
+        .unwrap_or("?");
+
+    Caption {
+        title: tovar.name().to_string(),
+        stats: format!(
+            "масса {:.2} кг\n\
+             габариты {:.2} × {:.2} × {:.2} м\n\
+             граней {}\n\
+             штрих-код: грань «{}», повреждение {:.0} %",
+            tovar.mass(),
+            size.x,
+            size.y,
+            size.z,
+            tovar.faces().len(),
+            face,
+            barcode.damage * 100.0,
+        ),
+    }
+}
+
+struct Caption {
+    title: String,
+    stats: String,
+}
+
+fn spawn_caption(commands: &mut Commands, fonts: &mut Assets<Font>, caption: &Caption) {
+    // Дефолтный шрифт Bevy не содержит кириллических глифов — русский текст
+    // рисовался бы квадратами, поэтому в библиотеку вшит DejaVu Sans
+    // (свободная лицензия Bitstream Vera, `assets/fonts` рядом с исходниками).
+    let font = fonts.add(
+        Font::try_from_bytes(include_bytes!("../assets/fonts/DejaVuSans.ttf").to_vec())
+            .expect("DejaVuSans.ttf — валидный TTF"),
+    );
+
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                bottom: Val::Px(18.0),
+                left: Val::Px(18.0),
+                flex_direction: FlexDirection::Column,
+                row_gap: Val::Px(6.0),
+                padding: UiRect::axes(Val::Px(16.0), Val::Px(12.0)),
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.03, 0.04, 0.07, 0.78)),
+            BorderRadius::all(Val::Px(10.0)),
+        ))
+        .with_children(|panel| {
+            panel.spawn((
+                Text::new(caption.title.clone()),
+                TextFont {
+                    font: font.clone(),
+                    font_size: 21.0,
+                    ..default()
+                },
+                TextColor(Color::srgb(1.0, 0.84, 0.35)),
+            ));
+            panel.spawn((
+                Text::new(caption.stats.clone()),
+                TextFont {
+                    font,
+                    font_size: 15.0,
+                    ..default()
+                },
+                TextColor(Color::srgb(0.90, 0.92, 0.95)),
+            ));
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        BundleTovar, CanPackTovar, CanisterTovar, CylinderTovar, DumbbellTovar, LampTovar,
+        ParallelogramTovar, PotTovar, TableTovar, TubusTovar,
+    };
+
+    /// Все формы, которые превью должно уметь показать.
+    fn every_shape() -> Vec<Box<dyn Tovar>> {
+        vec![
+            Box::new(ParallelogramTovar::new(
+                Vec2::new(0.6, 0.0),
+                Vec2::new(0.0, 0.4),
+                0.3,
+                1.0,
+            )),
+            Box::new(CylinderTovar::new(0.4, 1.0, 1.0)),
+            Box::new(LampTovar::standard(3.0)),
+            Box::new(TableTovar::standard(8.0)),
+            Box::new(DumbbellTovar::standard(5.0)),
+            Box::new(PotTovar::standard(2.5)),
+            Box::new(TubusTovar::standard(0.8)),
+            Box::new(CanPackTovar::standard(3.0)),
+            Box::new(BundleTovar::standard(4.0)),
+            Box::new(CanisterTovar::standard(3.5)),
+        ]
+    }
+
+    #[test]
+    fn bounding_radius_covers_every_face_vertex() {
+        // Габаритный радиус на то и габаритный: ни одна точка тела не должна
+        // оказаться снаружи сферы этого радиуса, иначе камера превью
+        // подрезала бы товар по краям кадра.
+        for tovar in every_shape() {
+            let radius = tovar.bounding_radius();
+            for face in tovar.faces() {
+                for v in face.vertices {
+                    assert!(
+                        v.length() <= radius + 1e-3,
+                        "{}: вершина {v:?} (|v| = {}) вне габаритного радиуса {radius}",
+                        tovar.name(),
+                        v.length(),
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bounding_radius_is_positive_and_finite() {
+        for tovar in every_shape() {
+            let radius = tovar.bounding_radius();
+            assert!(
+                radius.is_finite() && radius > 0.0,
+                "{}: габаритный радиус {radius}",
+                tovar.name(),
+            );
+        }
+    }
+
+    #[test]
+    fn cylinder_bounding_radius_reaches_rim_not_inscribed_square() {
+        // Бок цилиндра аппроксимирован сегментами, вписанными в окружность:
+        // перебор вершин граней дал бы радиус меньше настоящего. Габаритный
+        // радиус обязан дотягиваться до ободка торца — sqrt(r² + (h/2)²).
+        let (radius, height) = (0.4f32, 1.0f32);
+        let can = CylinderTovar::new(radius, height, 1.0);
+        let expected = (radius * radius + (height / 2.0) * (height / 2.0)).sqrt();
+        let actual = can.bounding_radius();
+        assert!(
+            (actual - expected).abs() < 1e-3,
+            "габаритный радиус {actual}, ожидался {expected}",
+        );
+    }
+
+    #[test]
+    fn caption_reports_real_size_and_barcode_face() {
+        let can = CylinderTovar::new(0.4, 1.0, 2.0);
+        let barcode_face = can.faces()[can.barcode().face_index].name;
+        let caption = describe(&can);
+
+        assert_eq!(caption.title, "Цилиндр");
+        assert!(caption.stats.contains("2.00 кг"), "{}", caption.stats);
+        // Габариты — описанный параллелепипед: 0.80 × 1.00 × 0.80.
+        assert!(caption.stats.contains("1.00"), "{}", caption.stats);
+        assert!(
+            caption.stats.contains(barcode_face),
+            "подпись должна назвать грань штрих-кода «{barcode_face}»: {}",
+            caption.stats,
+        );
+    }
+
+    #[test]
+    fn every_shape_has_a_distinct_human_name() {
+        let names: Vec<&str> = every_shape().iter().map(|t| t.name()).collect();
+        for name in &names {
+            assert!(!name.is_empty());
+        }
+        let mut unique = names.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), names.len(), "имена форм повторяются: {names:?}");
+    }
+
+    #[test]
+    fn resting_pose_puts_a_flat_face_down() {
+        // В позе покоя тело должно опираться на плоскую грань: нормаль хотя
+        // бы одной настоящей (не аппроксимирующей кривизну) грани смотрит
+        // вниз. Иначе товар в превью стоял бы на ребре или на углу.
+        for tovar in every_shape() {
+            let rest = resting_rotation(tovar.as_ref());
+            let has_flat_face = tovar.faces().iter().any(|f| !f.curved_approximation);
+            if !has_flat_face {
+                continue;
+            }
+            let down_most = tovar
+                .faces()
+                .iter()
+                .filter(|f| !f.curved_approximation)
+                .map(|f| (rest * f.normal.normalize_or_zero()).dot(Vec3::NEG_Y))
+                .fold(f32::MIN, f32::max);
+            assert!(
+                down_most > 0.999,
+                "{}: ни одна плоская грань не смотрит вниз (лучшая {down_most})",
+                tovar.name(),
+            );
+        }
+    }
+
+    #[test]
+    fn konvert_rests_flat_not_on_its_edge() {
+        // Конверт задан как призма с толщиной по локальной Z: без разворота
+        // он стоял бы в кадре пластиной на ребре. В позе покоя его тонкая
+        // ось должна стать вертикальной, а широкая грань — лечь вниз.
+        use crate::factory::{ParallelogramFactory, TovarFactory, TovarKind};
+
+        let konvert = ParallelogramFactory::default().create(TovarKind::Konvert);
+        let rest = resting_rotation(&konvert);
+        let extent = |dir: Vec3| (rest * konvert.support(rest.inverse() * dir)).dot(dir);
+
+        let height = extent(Vec3::Y) + extent(Vec3::NEG_Y);
+        let width = extent(Vec3::X) + extent(Vec3::NEG_X);
+        let depth = extent(Vec3::Z) + extent(Vec3::NEG_Z);
+
+        assert!(
+            height < width && height < depth,
+            "конверт должен лежать плашмя: высота {height}, стороны {width} и {depth}",
+        );
+    }
+
+    #[test]
+    fn resting_pose_is_a_pure_rotation() {
+        // Поза покоя только поворачивает тело — она не должна ни растягивать
+        // его, ни отражать: иначе габариты в подписи разошлись бы с картинкой.
+        for tovar in every_shape() {
+            let rest = resting_rotation(tovar.as_ref());
+            assert!(
+                (rest.length() - 1.0).abs() < 1e-4,
+                "{}: поворот не единичный ({})",
+                tovar.name(),
+                rest.length(),
+            );
+        }
+    }
+
+    #[test]
+    fn konvert_and_korobka_are_named_apart() {
+        use crate::factory::{ParallelogramFactory, TovarFactory, TovarKind};
+
+        let korobka = ParallelogramFactory::default().create(TovarKind::Korobka);
+        let konvert = ParallelogramFactory::default().create(TovarKind::Konvert);
+        assert_eq!(korobka.name(), "Коробка");
+        assert_eq!(konvert.name(), "Конверт");
+    }
+}

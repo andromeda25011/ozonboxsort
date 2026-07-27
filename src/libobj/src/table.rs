@@ -22,7 +22,7 @@
 
 use bevy::prelude::*;
 
-use crate::composite::{barcode_sticker_parts, CompositeBody, Primitive};
+use crate::composite::{spawn_composite_visual, CompositeBody, Primitive};
 use crate::tovar::{
     barcode_from_candidates, planar_barcode_placement, Barcode, Face, RigidBody, Tovar,
 };
@@ -81,6 +81,15 @@ impl TableTovar {
     }
 
     /// Создаёт сущность с визуальным представлением из примитивов Bevy.
+    /// Материал корпуса товара.
+    fn material() -> StandardMaterial {
+        StandardMaterial {
+            base_color: Color::srgb(0.5, 0.34, 0.2), // дерево
+            perceptual_roughness: 0.8,
+            ..default()
+        }
+    }
+
     pub fn spawn(
         self,
         commands: &mut Commands,
@@ -88,28 +97,12 @@ impl TableTovar {
         materials: &mut Assets<StandardMaterial>,
         transform: Transform,
     ) -> Entity {
-        let material = materials.add(StandardMaterial {
-            base_color: Color::srgb(0.5, 0.34, 0.2), // дерево
-            perceptual_roughness: 0.8,
-            ..default()
-        });
-
-        let parts = self.shape.visual_parts(meshes, &material);
-        let face = &self.shape.faces()[self.barcode.face_index];
-        let tangent = (face.vertices[1] - face.vertices[0]).normalize();
-        let sticker_parts = barcode_sticker_parts(meshes, materials, &self.barcode, tangent);
-
         let root = commands
-            .spawn((self, transform, Visibility::default()))
+            .spawn((transform, Visibility::default()))
             .id();
-        commands.entity(root).with_children(|parent| {
-            for part in parts {
-                parent.spawn(part);
-            }
-            for part in sticker_parts {
-                parent.spawn(part);
-            }
-        });
+        self.spawn_visual(root, commands, meshes, materials);
+        commands.entity(root).insert(self);
+
         root
     }
 }
@@ -166,6 +159,28 @@ impl Tovar for TableTovar {
 
     fn body_mut(&mut self) -> &mut RigidBody {
         &mut self.body
+    }
+
+    fn name(&self) -> &'static str {
+        "Стол"
+    }
+
+    fn spawn_visual(
+        &self,
+        root: Entity,
+        commands: &mut Commands,
+        meshes: &mut Assets<Mesh>,
+        materials: &mut Assets<StandardMaterial>,
+    ) {
+        spawn_composite_visual(
+            &self.shape,
+            &self.barcode,
+            Self::material(),
+            root,
+            commands,
+            meshes,
+            materials,
+        );
     }
 }
 

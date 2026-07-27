@@ -9,11 +9,10 @@
 
 use std::f32::consts::TAU;
 
-use bevy::light::{NotShadowCaster, NotShadowReceiver};
-use bevy::math::primitives::{Cylinder, Rectangle as RectPrimitive};
+use bevy::math::primitives::Cylinder;
 use bevy::prelude::*;
 
-use crate::composite::sign_or_zero;
+use crate::composite::{barcode_sticker_parts, sign_or_zero};
 use crate::rng;
 use crate::tovar::{Barcode, Face, RigidBody, Tovar, FLAT_REST_MIN_COS};
 
@@ -111,42 +110,41 @@ impl CylinderTovar {
         materials: &mut Assets<StandardMaterial>,
         transform: Transform,
     ) -> Entity {
+        let root = commands
+            .spawn((transform, Visibility::default()))
+            .id();
+        self.spawn_visual(root, commands, meshes, materials);
+        commands.entity(root).insert(self);
+        root
+    }
+
+    /// Рисует корпус и наклейку дочерними сущностями `root`.
+    fn spawn_parts(
+        &self,
+        root: Entity,
+        commands: &mut Commands,
+        meshes: &mut Assets<Mesh>,
+        materials: &mut Assets<StandardMaterial>,
+    ) {
         let body_material = materials.add(StandardMaterial {
             base_color: Color::srgb(0.55, 0.57, 0.62), // жестяная банка
             perceptual_roughness: 0.4,
             metallic: 0.6,
             ..default()
         });
-        let label_material = materials.add(StandardMaterial {
-            base_color: Color::srgb(0.95, 0.95, 0.92),
-            perceptual_roughness: 0.6,
-            ..default()
-        });
-        let stripe_material = materials.add(StandardMaterial {
-            base_color: Color::srgb(0.05, 0.05, 0.05),
-            perceptual_roughness: 0.6,
-            ..default()
-        });
-
-        let barcode = self.barcode.clone();
-        let radius = self.radius;
-        let height = self.height;
 
         // Оси наклейки: на боку тангенс — по окружности, на торце — любой
         // перпендикуляр к нормали.
-        let normal = barcode.normal;
+        let normal = self.barcode.normal;
         let tangent = if normal.y.abs() < 0.9 {
             Vec3::Y.cross(normal).normalize()
         } else {
             normal.any_orthonormal_vector()
         };
-        let bitangent = normal.cross(tangent);
-        let label_rotation = Quat::from_mat3(&Mat3::from_cols(tangent, bitangent, normal));
-        let label_pos = barcode.local_position + normal * 0.002;
+        let sticker_parts = barcode_sticker_parts(meshes, materials, &self.barcode, tangent);
 
-        let root = commands
-            .spawn((self, transform, Visibility::default()))
-            .id();
+        let radius = self.radius;
+        let height = self.height;
 
         commands.entity(root).with_children(|parent| {
             parent.spawn((
@@ -154,40 +152,10 @@ impl CylinderTovar {
                 MeshMaterial3d(body_material),
             ));
 
-            // Штрих-код: белая подложка + чёрные полосы, с небольшим
-            // отступом от поверхности по нормали против z-fighting.
-            // NotShadowCaster/NotShadowReceiver — иначе тонкая накладка
-            // отбрасывает на корпус собственную тень (паразитная полоса
-            // на месте кода) и принимает чужую (код гаснет в тени корпуса).
-            parent.spawn((
-                Mesh3d(meshes.add(RectPrimitive::new(barcode.size.x, barcode.size.y))),
-                MeshMaterial3d(label_material),
-                Transform::from_translation(label_pos).with_rotation(label_rotation),
-                NotShadowCaster,
-                NotShadowReceiver,
-            ));
-
-            let widths = barcode.bar_widths();
-            let stripes = widths.len();
-            let stripe_w = barcode.size.x * 0.6 / stripes as f32;
-            for (i, frac) in widths.into_iter().enumerate() {
-                let t = (i as f32 + 0.5) / stripes as f32 - 0.5;
-                let w = stripe_w * frac;
-                parent.spawn((
-                    Mesh3d(meshes.add(RectPrimitive::new(w, barcode.size.y * 0.75))),
-                    MeshMaterial3d(stripe_material.clone()),
-                    Transform::from_translation(
-                        label_pos
-                            + label_rotation * Vec3::new(t * barcode.size.x * 0.85, 0.0, 0.002),
-                    )
-                    .with_rotation(label_rotation),
-                    NotShadowCaster,
-                    NotShadowReceiver,
-                ));
+            for part in sticker_parts {
+                parent.spawn(part);
             }
         });
-
-        root
     }
 }
 
@@ -309,6 +277,20 @@ impl Tovar for CylinderTovar {
 
     fn body_mut(&mut self) -> &mut RigidBody {
         &mut self.body
+    }
+
+    fn name(&self) -> &'static str {
+        "Цилиндр"
+    }
+
+    fn spawn_visual(
+        &self,
+        root: Entity,
+        commands: &mut Commands,
+        meshes: &mut Assets<Mesh>,
+        materials: &mut Assets<StandardMaterial>,
+    ) {
+        self.spawn_parts(root, commands, meshes, materials);
     }
 }
 

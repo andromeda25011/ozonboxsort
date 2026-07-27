@@ -534,6 +534,53 @@ pub(crate) type StickerPart = (
     NotShadowReceiver,
 );
 
+/// Направление первой стороны наклейки для составного тела.
+///
+/// У наклейки на изогнутом боку (кастрюля, тубус) тангенс берётся по
+/// окружности — `Y × нормаль`, а не по хорде грани-сегмента: по хорде
+/// наклейка вышла бы скошенной на половину угла сегмента. На плоской грани
+/// (торец, стенка) тангенс — направление первого ребра грани, ровно то же,
+/// по которому считалось размещение.
+pub(crate) fn sticker_tangent(shape: &CompositeBody, barcode: &Barcode) -> Vec3 {
+    let face = &shape.faces()[barcode.face_index];
+    if face.curved_approximation {
+        Vec3::Y.cross(barcode.normal).normalize()
+    } else {
+        (face.vertices[1] - face.vertices[0]).normalize()
+    }
+}
+
+/// Порождает дочерними сущностями `root` полное визуальное представление
+/// составного тела: корпус из примитивов в материале `material` и наклейку
+/// штрих-кода.
+///
+/// Общая реализация [`crate::tovar::Tovar::spawn_visual`] для всех составных товаров —
+/// они отличаются только материалом корпуса, а геометрия и наклейка у всех
+/// строятся одинаково.
+pub(crate) fn spawn_composite_visual(
+    shape: &CompositeBody,
+    barcode: &Barcode,
+    material: StandardMaterial,
+    root: Entity,
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+) {
+    let material = materials.add(material);
+    let parts = shape.visual_parts(meshes, &material);
+    let tangent = sticker_tangent(shape, barcode);
+    let sticker_parts = barcode_sticker_parts(meshes, materials, barcode, tangent);
+
+    commands.entity(root).with_children(|parent| {
+        for part in parts {
+            parent.spawn(part);
+        }
+        for part in sticker_parts {
+            parent.spawn(part);
+        }
+    });
+}
+
 /// Детали визуализации штрих-кода: белая подложка и чёрные полосы.
 /// `tangent` — направление первой стороны наклейки (перпендикуляр к её
 /// нормали); для плоских граней передавайте направление первого ребра

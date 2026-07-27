@@ -11,16 +11,22 @@
 //!   T — manipulate: то же вокруг мировой оси X
 //!   N — noise: толчок в случайную горизонтальную сторону (импульс 1.5 Н·с)
 //!   S — scan: попытка считать штрих-код (код должен быть наверху)
+//!   P — превью товара: включает и выключает карточку в углу экрана, где
+//!       выбранный товар показан отдельно от сцены и медленно вращается
+//!   [ / ] — предыдущий/следующий товар в превью
 //!   Пробел — остановить движение
 //!   I — вывести в консоль грани и состояние штрих-кода
 
+use bevy::camera::visibility::RenderLayers;
 use bevy::ecs::component::Mutable;
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 use libobj::{
-    BundleTovar, CanPackTovar, CanisterTovar, CylinderFactory, CylinderTovar, DumbbellTovar,
-    LampTovar, ManipulateConditions, ParallelogramFactory, ParallelogramTovar, PotTovar,
-    ScanError, TableTovar, Tovar, TovarFactory, TovarKind, TovarPhysicsPlugin, TubusTovar,
+    despawn_preview_overlay, spawn_preview_overlay, BundleTovar, CanPackTovar, CanisterTovar,
+    CylinderFactory, CylinderTovar, DumbbellTovar, LampTovar, ManipulateConditions,
+    ParallelogramFactory, ParallelogramTovar, PotTovar, PreviewOptions, PreviewOverlay,
+    PreviewOverlayPlugin, ScanError, TableTovar, Tovar, TovarFactory, TovarKind,
+    TovarPhysicsPlugin, TubusTovar,
 };
 
 /// Цвет фона сцены; он же — цвет тумана вдали (туман «растворяет» края
@@ -54,10 +60,16 @@ fn main() {
         .add_plugins(TovarPhysicsPlugin::<CanPackTovar>::default())
         .add_plugins(TovarPhysicsPlugin::<BundleTovar>::default())
         .add_plugins(TovarPhysicsPlugin::<CanisterTovar>::default())
+        // Встроенное превью: вращение товара на подиуме и подгонка
+        // прямоугольника превью-камеры под окно.
+        .add_plugins(PreviewOverlayPlugin)
+        .init_resource::<PreviewPick>()
+        .init_resource::<PreviewShown>()
         .add_systems(Startup, setup)
         .add_systems(
             Update,
             (
+                preview_control,
                 keyboard_control::<ParallelogramTovar>,
                 keyboard_control::<CylinderTovar>,
                 keyboard_control::<LampTovar>,
@@ -81,9 +93,14 @@ fn setup(
 ) {
     // Камера; туман тем же цветом, что фон, — дальний край пола плавно
     // растворяется вместо жёсткой кромки.
+    //
+    // Слой рендера явно ограничен нулевым: иначе основная камера видела бы и
+    // сцену превью (товар с подиумом стоят в начале координат, прямо посреди
+    // ряда товаров).
     commands.spawn((
         Camera3d::default(),
         Transform::from_xyz(0.0, 4.8, 11.5).looking_at(Vec3::new(0.0, 0.7, 0.8), Vec3::Y),
+        RenderLayers::layer(0),
         DistanceFog {
             color: BACKDROP,
             falloff: FogFalloff::Linear {
@@ -247,12 +264,32 @@ fn setup(
         Transform::from_xyz(4.4, 1.5, 2.5),
     );
 
+    // Образцы для превью — по одному на каждую форму сцены, в том же
+    // порядке, в каком товары стоят на лентах слева направо. Живут
+    // отдельными сущностями без визуала: превью строит картинку само.
+    let samples: Vec<Box<dyn Tovar + Send + Sync>> = vec![
+        Box::new(ParallelogramFactory::default().create(TovarKind::Korobka)),
+        Box::new(ParallelogramFactory::default().create(TovarKind::Konvert)),
+        Box::new(CylinderFactory::default().create(TovarKind::Korobka)),
+        Box::new(LampTovar::standard(3.0)),
+        Box::new(TableTovar::standard(8.0)),
+        Box::new(DumbbellTovar::standard(5.0)),
+        Box::new(PotTovar::standard(2.5)),
+        Box::new(TubusTovar::standard(0.8)),
+        Box::new(CanPackTovar::standard(3.0)),
+        Box::new(BundleTovar::standard(4.0)),
+        Box::new(CanisterTovar::standard(3.5)),
+    ];
+    for (order, tovar) in samples.into_iter().enumerate() {
+        commands.spawn(PreviewTarget { order, tovar });
+    }
+
     // Подсказка на экране. Дефолтный шрифт Bevy не содержит кириллических
-    // глифов — русский текст рисовался квадратами, поэтому в пример вшит
-    // DejaVu Sans (свободная лицензия Bitstream Vera, файл рядом с
-    // примером).
+    // глифов — русский текст рисовался квадратами, поэтому в библиотеку вшит
+    // DejaVu Sans (свободная лицензия Bitstream Vera, `assets/fonts` в корне
+    // крейта — тот же файл использует превью товара).
     let font = fonts.add(
-        Font::try_from_bytes(include_bytes!("assets/fonts/DejaVuSans.ttf").to_vec())
+        Font::try_from_bytes(include_bytes!("../assets/fonts/DejaVuSans.ttf").to_vec())
             .expect("DejaVuSans.ttf — валидный TTF"),
     );
 
@@ -286,6 +323,7 @@ fn setup(
                      T — повернуть вокруг горизонтали\n\
                      N — толчок в случайную сторону\n\
                      S — сканировать штрих-код (код должен смотреть вверх)\n\
+                     P — превью товара вкл/выкл,  [ ] — другой товар\n\
                      Пробел — остановить всё,  I — грани и код в консоль",
                 ),
                 TextFont {
@@ -303,6 +341,103 @@ const MANIPULATE_ANGULAR_SPEED: f32 = 4.0;
 
 /// Импульс толчка noise, Н·с.
 const NOISE_FORCE: f32 = 1.5;
+
+/// Товар-образец для превью: отдельный экземпляр той же формы, что стоит в
+/// сцене.
+///
+/// Именно экземпляр, а не ссылка на товар из сцены: товары живут в ECS как
+/// компоненты РАЗНЫХ типов (`LampTovar`, `PotTovar`, …), и одним запросом их
+/// как `&dyn Tovar` не собрать — пришлось бы держать десяток generic-систем
+/// только ради выбора «следующего». Образец же хранится трейт-объектом, и
+/// список получается один.
+///
+/// Расхождение с товаром сцены превью не мешает: оно показывает форму как
+/// в каталоге — до всех падений, поворотов и повреждений штрих-кода.
+#[derive(Component)]
+struct PreviewTarget {
+    /// Порядковый номер — задаёт стабильный порядок перебора клавишами.
+    order: usize,
+    tovar: Box<dyn Tovar + Send + Sync>,
+}
+
+/// Доля окна под картинку превью — четверть ширины и трети высоты: заметно,
+/// но не закрывает сцену.
+const PREVIEW_VIEWPORT: Vec2 = Vec2::new(0.26, 0.34);
+
+/// Какой по счёту товар сцены показывать в превью. Меняется клавишами
+/// «[» и «]», так что перебрать можно все, не перезапуская демо.
+#[derive(Resource, Default)]
+struct PreviewPick(usize);
+
+/// Открыт ли сейчас оверлей превью.
+#[derive(Resource, Default)]
+struct PreviewShown(bool);
+
+/// P — показать/убрать превью выбранного товара, «[» и «]» — выбрать другой.
+///
+/// Превью снимается и собирается заново на каждое переключение: сцена
+/// маленькая, а так не нужно ни хранить ссылки на сущности превью, ни
+/// разбираться, что именно в нём поменялось.
+fn preview_control(
+    keys: Res<ButtonInput<KeyCode>>,
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    overlay: Query<Entity, With<PreviewOverlay>>,
+    tovars: Query<&PreviewTarget>,
+    mut pick: ResMut<PreviewPick>,
+    mut shown: ResMut<PreviewShown>,
+) {
+    let toggled = keys.just_pressed(KeyCode::KeyP);
+    let stepped = keys.just_pressed(KeyCode::BracketLeft) as i32
+        - keys.just_pressed(KeyCode::BracketRight) as i32;
+
+    if !toggled && stepped == 0 {
+        return;
+    }
+
+    // Порядок товаров в запросе ECS не гарантирован, поэтому список
+    // сортируется по заранее присвоенному номеру — иначе «следующий товар»
+    // прыгал бы произвольно от запуска к запуску.
+    let mut targets: Vec<&PreviewTarget> = tovars.iter().collect();
+    targets.sort_by_key(|t| t.order);
+    if targets.is_empty() {
+        return;
+    }
+
+    if stepped != 0 {
+        let len = targets.len() as i32;
+        pick.0 = ((pick.0 as i32 - stepped).rem_euclid(len)) as usize;
+    }
+
+    // Старое превью убирается в любом случае: и когда его закрывают, и когда
+    // на его месте нужно построить превью другого товара.
+    let was_open = despawn_preview_overlay(&mut commands, &overlay);
+
+    // P закрывает открытое превью; «[»/«]» его, наоборот, оставляют открытым
+    // и лишь меняют товар.
+    shown.0 = if toggled { !was_open } else { was_open };
+    if !shown.0 {
+        info!("превью убрано");
+        return;
+    }
+
+    let target = targets[pick.0.min(targets.len() - 1)];
+    spawn_preview_overlay(
+        target.tovar.as_ref(),
+        PREVIEW_VIEWPORT,
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        &PreviewOptions::default(),
+    );
+    info!(
+        "превью: {} ({} из {})",
+        target.tovar.name(),
+        pick.0 + 1,
+        targets.len(),
+    );
+}
 
 fn keyboard_control<T: Tovar + Component<Mutability = Mutable>>(
     keys: Res<ButtonInput<KeyCode>>,
