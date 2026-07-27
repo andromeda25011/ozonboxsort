@@ -87,7 +87,7 @@ pub use parallelogram::ParallelogramTovar;
 pub use pot::PotTovar;
 pub use preview::{
     despawn_preview_overlay, spawn_preview_overlay, PreviewOptions, PreviewOverlay,
-    PreviewOverlayPlugin, PREVIEW_BACKDROP, PREVIEW_LAYER, PREVIEW_TURN_SPEED,
+    PreviewOverlayPlugin, PreviewSpawnSet, PREVIEW_BACKDROP, PREVIEW_LAYER, PREVIEW_TURN_SPEED,
 };
 pub use table::TableTovar;
 pub use tovar::{

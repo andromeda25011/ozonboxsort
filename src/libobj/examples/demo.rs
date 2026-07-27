@@ -25,7 +25,7 @@ use libobj::{
     despawn_preview_overlay, spawn_preview_overlay, BundleTovar, CanPackTovar, CanisterTovar,
     CylinderFactory, CylinderTovar, DumbbellTovar, LampTovar, ManipulateConditions,
     ParallelogramFactory, ParallelogramTovar, PotTovar, PreviewOptions, PreviewOverlay,
-    PreviewOverlayPlugin, ScanError, TableTovar, Tovar, TovarFactory, TovarKind,
+    PreviewOverlayPlugin, PreviewSpawnSet, ScanError, TableTovar, Tovar, TovarFactory, TovarKind,
     TovarPhysicsPlugin, TubusTovar,
 };
 
@@ -69,7 +69,9 @@ fn main() {
         .add_systems(
             Update,
             (
-                preview_control,
+                // В наборе `PreviewSpawnSet`: системы плагина превью идут
+                // после неё, чтобы доводить до ума уже созданные сущности.
+                preview_control.in_set(PreviewSpawnSet),
                 keyboard_control::<ParallelogramTovar>,
                 keyboard_control::<CylinderTovar>,
                 keyboard_control::<LampTovar>,

@@ -254,6 +254,26 @@ fn setup<T: Tovar + Send + Sync + 'static>(
     }
 }
 
+/// Набор систем, в котором приложение создаёт и убирает превью
+/// ([`spawn_preview_overlay`] / [`despawn_preview_overlay`]).
+///
+/// Системы плагина ([`PreviewOverlayPlugin`]) идут строго после него: они
+/// доводят до ума уже созданные сущности — выставляют прямоугольник камеры и
+/// слой рендера потомкам. Без явного порядка Bevy может запустить их в одном
+/// кадре раньше спавна, и камера успеет нарисовать кадр без прямоугольника,
+/// то есть во весь экран поверх основной сцены.
+///
+/// ```no_run
+/// # use bevy::prelude::*;
+/// # use libobj::{PreviewOverlayPlugin, PreviewSpawnSet};
+/// # fn my_preview_control() {}
+/// # let mut app = App::new();
+/// app.add_plugins(PreviewOverlayPlugin)
+///     .add_systems(Update, my_preview_control.in_set(PreviewSpawnSet));
+/// ```
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PreviewSpawnSet;
+
 /// Плагин встроенного превью: вращает товар на подиуме и держит
 /// прямоугольник превью-камеры подогнанным под окно.
 ///
@@ -264,15 +284,18 @@ pub struct PreviewOverlayPlugin;
 
 impl Plugin for PreviewOverlayPlugin {
     fn build(&self, app: &mut App) {
+        // Порядок важен: `fit_preview_viewport` и `apply_preview_layer`
+        // доводят до ума то, что создала система-владелец превью, поэтому
+        // идут строго после неё в том же кадре. Иначе камера успела бы
+        // отрисовать кадр без прямоугольника — то есть во весь экран,
+        // поверх основной сцены.
         app.add_systems(
             Update,
-            (
-                turntable,
-                fit_preview_viewport,
-                apply_preview_layer,
-                log_preview_state,
-            ),
-        );
+            (fit_preview_viewport, apply_preview_layer, turntable)
+                .chain()
+                .after(PreviewSpawnSet),
+        )
+        .add_systems(Update, log_preview_state.after(PreviewSpawnSet));
     }
 }
 
@@ -313,16 +336,25 @@ fn log_preview_state(
         }
     }
 
-    let viewport = cameras
+    let camera_state = cameras
         .iter()
         .next()
-        .and_then(|(camera, _)| camera.viewport.as_ref())
-        .map(|v| format!("{:?}+{:?}", v.physical_position, v.physical_size))
-        .unwrap_or_else(|| "нет".into());
+        .map(|(camera, _)| {
+            let rect = camera
+                .viewport
+                .as_ref()
+                .map(|v| format!("{:?}+{:?}", v.physical_position, v.physical_size))
+                .unwrap_or_else(|| "нет".into());
+            format!(
+                "прямоугольник {rect}, order {}, активна {}",
+                camera.order, camera.is_active,
+            )
+        })
+        .unwrap_or_else(|| "камеры нет".into());
 
     info!(
         "превью: сущностей {overlay_count}, потомков товара {descendants} \
-         (со слоем {with_layer}), прямоугольник камеры {viewport}",
+         (со слоем {with_layer}), {camera_state}",
     );
 }
 
