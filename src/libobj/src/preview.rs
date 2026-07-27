@@ -294,68 +294,8 @@ impl Plugin for PreviewOverlayPlugin {
             (fit_preview_viewport, apply_preview_layer, turntable)
                 .chain()
                 .after(PreviewSpawnSet),
-        )
-        .add_systems(Update, log_preview_state.after(PreviewSpawnSet));
+        );
     }
-}
-
-/// Диагностика встроенного превью: раз в секунду печатает, сколько сущностей
-/// превью живо, размечены ли потомки слоем и какой прямоугольник у камеры.
-///
-/// Нужна, пока превью не заработало стабильно: по логу видно, на каком шаге
-/// всё ломается — сущности не создались, создались и умерли, или живы, но
-/// камера рисует не туда.
-fn log_preview_state(
-    time: Res<Time>,
-    mut next_report: Local<f32>,
-    overlay: Query<Entity, With<PreviewOverlay>>,
-    subjects: Query<Entity, (With<PreviewSubject>, With<PreviewOverlay>)>,
-    children: Query<&Children>,
-    layered: Query<(), With<RenderLayers>>,
-    cameras: Query<(&Camera, &PreviewViewport)>,
-) {
-    let now = time.elapsed_secs();
-    if now < *next_report {
-        return;
-    }
-    *next_report = now + 1.0;
-
-    let overlay_count = overlay.iter().count();
-    if overlay_count == 0 {
-        return;
-    }
-
-    let mut descendants = 0;
-    let mut with_layer = 0;
-    for root in &subjects {
-        for d in children.iter_descendants(root) {
-            descendants += 1;
-            if layered.get(d).is_ok() {
-                with_layer += 1;
-            }
-        }
-    }
-
-    let camera_state = cameras
-        .iter()
-        .next()
-        .map(|(camera, _)| {
-            let rect = camera
-                .viewport
-                .as_ref()
-                .map(|v| format!("{:?}+{:?}", v.physical_position, v.physical_size))
-                .unwrap_or_else(|| "нет".into());
-            format!(
-                "прямоугольник {rect}, order {}, активна {}",
-                camera.order, camera.is_active,
-            )
-        })
-        .unwrap_or_else(|| "камеры нет".into());
-
-    info!(
-        "превью: сущностей {overlay_count}, потомков товара {descendants} \
-         (со слоем {with_layer}), {camera_state}",
-    );
 }
 
 /// Метка всех сущностей встроенного превью ([`spawn_preview_overlay`]):
@@ -568,35 +508,37 @@ struct PreviewViewport(Vec2);
 /// Считать его один раз при спавне нельзя: на этот момент размер окна ещё не
 /// обязан быть известен, а при ресайзе прямоугольник в пикселях разъехался бы
 /// с окном — превью либо уползло бы за край, либо оставило чёрную полосу.
-fn fit_preview_viewport(
-    windows: Query<&Window>,
-    mut cameras: Query<(&mut Camera, &PreviewViewport)>,
-) {
-    let Ok(window) = windows.single() else {
-        return;
-    };
-    // Физические пиксели берутся у окна напрямую: `Viewport` задаётся именно
-    // в них, а пересчёт логических через `scale_factor` вручную — лишний
-    // источник расхождения на HiDPI.
-    let size = UVec2::new(window.physical_width(), window.physical_height());
-    if size.x == 0 || size.y == 0 {
-        return; // свёрнутое окно — прямоугольник считать не по чему
-    }
-
+fn fit_preview_viewport(mut cameras: Query<(&mut Camera, &PreviewViewport)>) {
     for (mut camera, fraction) in &mut cameras {
-        let margin = (16.0 * window.scale_factor()) as u32;
+        // Размер берётся у самой камеры, а НЕ у окна. `Window::physical_width`
+        // под масштабированием рабочего стола возвращает не тот размер, что у
+        // настоящего рендер-таргета (наблюдалось 1386 против фактических
+        // 2772): посчитанный по нему прямоугольник уезжает в сторону, камера
+        // рисует мимо кадра, и превью пропадает целиком.
+        let Some(size) = camera.physical_target_size() else {
+            continue; // таргет ещё не готов
+        };
+        if size.x == 0 || size.y == 0 {
+            continue; // свёрнутое окно
+        }
 
-        // Размер картинки ограничен окном за вычетом полей: иначе на узком
+        // Поле — доля от кадра, а не фиксированные пиксели: так отступ
+        // выглядит одинаково и на HiDPI, и на обычном экране.
+        let margin = (size.y as f32 * 0.015) as u32;
+
+        // Размер картинки ограничен кадром за вычетом полей: иначе на узком
         // окне прямоугольник вылез бы за край, и камера не нарисовала бы
         // ничего.
         let max = size.saturating_sub(UVec2::splat(margin * 2)).max(UVec2::ONE);
         let want = (size.as_vec2() * fraction.0).as_uvec2();
         let physical = want.min(max).max(UVec2::ONE);
 
-        // Правый верхний угол с отступом от края.
-        let x = size.x.saturating_sub(physical.x + margin);
+        // Правый верхний угол с отступом от края. Перезапись каждый кадр
+        // безобидна: значения те же, пока не изменился размер кадра.
+        // (`Viewport` не реализует `PartialEq`, сравнивать его нечем.)
+        let position = UVec2::new(size.x.saturating_sub(physical.x + margin), margin);
         camera.viewport = Some(bevy::camera::Viewport {
-            physical_position: UVec2::new(x, margin),
+            physical_position: position,
             physical_size: physical,
             ..default()
         });

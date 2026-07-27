@@ -21,6 +21,7 @@ use bevy::camera::visibility::RenderLayers;
 use bevy::ecs::component::Mutable;
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
+use bevy::ui::UiTargetCamera;
 use libobj::{
     despawn_preview_overlay, spawn_preview_overlay, BundleTovar, CanPackTovar, CanisterTovar,
     CylinderFactory, CylinderTovar, DumbbellTovar, LampTovar, ManipulateConditions,
@@ -99,19 +100,21 @@ fn setup(
     // Слой рендера явно ограничен нулевым: иначе основная камера видела бы и
     // сцену превью (товар с подиумом стоят в начале координат, прямо посреди
     // ряда товаров).
-    commands.spawn((
-        Camera3d::default(),
-        Transform::from_xyz(0.0, 4.8, 11.5).looking_at(Vec3::new(0.0, 0.7, 0.8), Vec3::Y),
-        RenderLayers::layer(0),
-        DistanceFog {
-            color: BACKDROP,
-            falloff: FogFalloff::Linear {
-                start: 24.0,
-                end: 55.0,
+    let main_camera = commands
+        .spawn((
+            Camera3d::default(),
+            Transform::from_xyz(0.0, 4.8, 11.5).looking_at(Vec3::new(0.0, 0.7, 0.8), Vec3::Y),
+            RenderLayers::layer(0),
+            DistanceFog {
+                color: BACKDROP,
+                falloff: FogFalloff::Linear {
+                    start: 24.0,
+                    end: 55.0,
+                },
+                ..default()
             },
-            ..default()
-        },
-    ));
+        ))
+        .id();
 
     // Ключевой тёплый свет с тенями и холодная заполняющая подсветка с
     // противоположной стороны — обычная двухточечная схема, объём без
@@ -308,6 +311,11 @@ fn setup(
             },
             BackgroundColor(Color::srgba(0.03, 0.04, 0.07, 0.78)),
             BorderRadius::all(Val::Px(10.0)),
+            // Панель привязана к основной камере явно. Без этого UI уходит
+            // к камере с наибольшим `order` — то есть к превью-камере, как
+            // только та появляется, — и подсказка прыгает из левого верхнего
+            // угла окна в левый верхний угол карточки превью.
+            UiTargetCamera(main_camera),
         ))
         .with_children(|panel| {
             panel.spawn((
