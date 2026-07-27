@@ -153,15 +153,18 @@ fn setup(
     // светящаяся янтарная разметка. Чистая декорация: физический пол остаётся
     // y = 0, столкновений у лент нет.
     //
-    // Плоскости, а не параллелепипеды, и лежат ровно в плоскости пола.
-    // Объём лентам не нужен — сверху видна только верхняя грань, — зато он
-    // мешает: подняв ленту над полом, мы утапливаем в неё товары (они лежат
-    // на y = 0, то есть НИЖЕ её поверхности; конверт высотой 1 мм проваливался
-    // целиком), а опустив — выставляем напоказ нижнее ребро, которое у
-    // ближней к камере ленты торчит из-под пола.
+    // Плоскости, а не параллелепипеды: объём лентам не нужен (сверху видна
+    // только верхняя грань), зато он мешает — подняв ленту над полом, мы
+    // утапливаем в неё товары (они лежат на y = 0, то есть НИЖЕ её
+    // поверхности; конверт высотой 1 мм проваливался целиком), а опустив —
+    // выставляем напоказ нижнее ребро, торчащее из-под пола.
     //
-    // Плоскость же не имеет ни верха, ни низа: товары лежат ровно на ней, а
-    // спор с полом за z-буфер решает `depth_bias`, не двигая геометрию.
+    // Подняты над полом на доли миллиметра. Одного `depth_bias` для
+    // копланарных поверхностей мало: спор за z-буфер он решает неустойчиво,
+    // и результат зависит от угла обзора — у ближней к камере ленты угол к
+    // полу самый острый, поэтому именно она проигрывала и пропадала под ним.
+    // Подъём же на `BELT_LIFT` разводит поверхности физически, а товарам он
+    // не мешает: он на три порядка меньше даже конверта.
     let belt_material = materials.add(StandardMaterial {
         base_color: Color::srgb(0.13, 0.13, 0.15),
         perceptual_roughness: 0.9,
@@ -177,19 +180,25 @@ fn setup(
         ..default()
     });
 
+    /// Подъём ленты над полом, м. Заметно больше погрешности z-буфера и на
+    /// три порядка меньше высоты конверта (1 мм) — товары на ленте лежат, а
+    /// не тонут в ней.
+    const BELT_LIFT: f32 = 1e-4;
+
     let belt_mesh = meshes.add(Plane3d::default().mesh().size(14.0, 1.9));
     let marking_mesh = meshes.add(Plane3d::default().mesh().size(14.0, 0.06));
     for row_z in [0.0, 2.5] {
         commands.spawn((
             Mesh3d(belt_mesh.clone()),
             MeshMaterial3d(belt_material.clone()),
-            Transform::from_xyz(0.0, 0.0, row_z),
+            Transform::from_xyz(0.0, BELT_LIFT, row_z),
         ));
         for side in [-1.0f32, 1.0] {
             commands.spawn((
                 Mesh3d(marking_mesh.clone()),
                 MeshMaterial3d(marking_material.clone()),
-                Transform::from_xyz(0.0, 0.0, row_z + side * 0.98),
+                // Разметка ещё чуть выше ленты — тем же приёмом.
+                Transform::from_xyz(0.0, BELT_LIFT * 2.0, row_z + side * 0.98),
             ));
         }
     }
@@ -206,7 +215,16 @@ fn setup(
     // на грань почти не происходит: тонкая пластина, поставленная на
     // ребро, вращается на грани баланса, а не переваливается.
     let parallelogram_rest = Quat::from_rotation_x(std::f32::consts::FRAC_PI_2);
-    let parallelograms = ParallelogramFactory::default();
+
+    // Рёбра основания перпендикулярны — то есть прямоугольная коробка, а не
+    // скошенная призма. Фабрика по умолчанию даёт именно параллелограмм
+    // (`edge_b` со сдвигом по X), что показывает общий случай формы, но для
+    // склада уместнее обычная коробка с прямыми углами.
+    let parallelograms = ParallelogramFactory {
+        edge_a: Vec2::new(1.4, 0.0),
+        edge_b: Vec2::new(0.0, 0.9),
+        ..default()
+    };
     parallelograms.create(TovarKind::Korobka).spawn(
         &mut commands,
         &mut meshes,
@@ -286,8 +304,9 @@ fn setup(
     // порядке, в каком товары стоят на лентах слева направо. Живут
     // отдельными сущностями без визуала: превью строит картинку само.
     let samples: Vec<Box<dyn Tovar + Send + Sync>> = vec![
-        Box::new(ParallelogramFactory::default().create(TovarKind::Korobka)),
-        Box::new(ParallelogramFactory::default().create(TovarKind::Konvert)),
+        // Та же прямоугольная коробка, что стоит в сцене.
+        Box::new(parallelograms.create(TovarKind::Korobka)),
+        Box::new(parallelograms.create(TovarKind::Konvert)),
         Box::new(CylinderFactory::default().create(TovarKind::Korobka)),
         Box::new(LampTovar::standard(3.0)),
         Box::new(TableTovar::standard(8.0)),
