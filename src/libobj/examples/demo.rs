@@ -150,33 +150,51 @@ fn setup(
     ));
 
     // «Ленты» сортировки под двумя рядами товаров: тёмные полосы, утоплены
-    // в пол (верх на 2 мм выше плоскости пола — иначе z-fighting), по краям
-    // — светящаяся янтарная разметка. Чистая декорация: физический пол
-    // остаётся y = 0.
+    // в пол, по краям — светящаяся янтарная разметка. Чистая декорация:
+    // физический пол остаётся y = 0, столкновений у лент нет.
+    //
+    // Именно поэтому их верх заподлицо с полом, а не выше него. Раньше лента
+    // торчала на 2 мм (чтобы не спорить с полом за z-буфер), и товары,
+    // лежащие на физическом полу `y = 0`, оказывались НИЖЕ её поверхности.
+    // У коробки это тонуло в её же толщине, а конверт (высота 1 мм) целиком
+    // тоньше этого зазора — и выглядел провалившимся сквозь ленту.
+    //
+    // Против z-fighting теперь `depth_bias`: он разводит поверхности в
+    // z-буфере, не поднимая геометрию.
     let belt_material = materials.add(StandardMaterial {
         base_color: Color::srgb(0.13, 0.13, 0.15),
         perceptual_roughness: 0.9,
+        // Лента лежит ровно в плоскости пола, поэтому спорит с ним за
+        // z-буфер; смещение рисует её поверх, не двигая геометрию.
+        depth_bias: 1.0,
         ..default()
     });
     let marking_material = materials.add(StandardMaterial {
         base_color: Color::srgb(0.20, 0.16, 0.02),
         emissive: LinearRgba::rgb(1.4, 1.05, 0.18),
         perceptual_roughness: 0.6,
+        // Разметка поверх ленты — смещение больше, чем у неё.
+        depth_bias: 2.0,
         ..default()
     });
-    let belt_mesh = meshes.add(Cuboid::new(14.0, 0.05, 1.9));
-    let marking_mesh = meshes.add(Cuboid::new(14.0, 0.02, 0.06));
+
+    const BELT_THICKNESS: f32 = 0.05;
+    const MARKING_THICKNESS: f32 = 0.02;
+    let belt_mesh = meshes.add(Cuboid::new(14.0, BELT_THICKNESS, 1.9));
+    let marking_mesh = meshes.add(Cuboid::new(14.0, MARKING_THICKNESS, 0.06));
     for row_z in [0.0, 2.5] {
         commands.spawn((
             Mesh3d(belt_mesh.clone()),
             MeshMaterial3d(belt_material.clone()),
-            Transform::from_xyz(0.0, -0.023, row_z),
+            // Верх ленты — ровно на уровне физического пола (y = 0), значит
+            // центр ниже на половину толщины.
+            Transform::from_xyz(0.0, -BELT_THICKNESS / 2.0, row_z),
         ));
         for side in [-1.0f32, 1.0] {
             commands.spawn((
                 Mesh3d(marking_mesh.clone()),
                 MeshMaterial3d(marking_material.clone()),
-                Transform::from_xyz(0.0, -0.006, row_z + side * 0.98),
+                Transform::from_xyz(0.0, -MARKING_THICKNESS / 2.0, row_z + side * 0.98),
             ));
         }
     }

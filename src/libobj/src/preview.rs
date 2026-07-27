@@ -351,11 +351,19 @@ pub fn spawn_preview_overlay(
         Camera {
             order: 1,
             clear_color: ClearColorConfig::Custom(options.backdrop),
+            // Камера рождается ВЫКЛЮЧЕННОЙ и включается только после того,
+            // как `fit_preview_viewport` задаст ей прямоугольник. Иначе
+            // первый кадр она рисует ещё без него — то есть во весь экран, и
+            // превью на мгновение вспыхивает по центру, прежде чем уехать в
+            // угол. Порядком систем это не лечится: камера появляется в мире
+            // только после применения буфера команд, а рендер идёт в том же
+            // кадре.
+            is_active: false,
             ..default()
         },
         // Сам прямоугольник (`Camera::viewport`) выставляет система
-        // `fit_preview_viewport`: Bevy ждёт пиксели, а размер окна на момент
-        // спавна ещё не обязан быть известен — и меняется при ресайзе.
+        // `fit_preview_viewport`: размер кадра на момент спавна ещё не
+        // обязан быть известен — и меняется при ресайзе.
         PreviewViewport(viewport),
         Transform::from_xyz(
             distance * 0.62,
@@ -542,6 +550,9 @@ fn fit_preview_viewport(mut cameras: Query<(&mut Camera, &PreviewViewport)>) {
             physical_size: physical,
             ..default()
         });
+
+        // Теперь, когда прямоугольник задан, камеру можно показывать.
+        camera.is_active = true;
     }
 }
 
