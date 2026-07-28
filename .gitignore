@@ -1,4 +1,5 @@
 .obsidian/
+# DEPRECATED/
 /target
 **/target
 src/libobj/target

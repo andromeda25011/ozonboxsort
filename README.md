@@ -24,9 +24,9 @@
 Интерактивный вид — честно масштабированная визуализация с той же топологией и пропорциями; количественные цифры (100 000/ч) валидируются headless-прогоном `bench`.
 
 <!-- TODO: формулировка выше станет фактом только после
-     доведения индакшна demo-карты до ~100k/ч (doc/INDUCTION_RESCALE_SPEC.md). Сейчас
+     доведения индакшна demo-карты до ~100k/ч (doc/ROAD_TO_100K.md). Сейчас
      bench --scale analytics даёт ~1.2–1.3 тыс. тов/ч — честное описание в
-     doc/SCALE_AND_THROUGHPUT.md. После масштабирования удалить этот комментарий. -->
+     doc/ROAD_TO_100K.md §2. После масштабирования удалить этот комментарий. -->
 
 ---
 
@@ -244,9 +244,9 @@ Rust — собственное программное решение, разр�
 - [`doc/ANALYTICAL_MODEL.md`](doc/ANALYTICAL_MODEL.md) — теоретико-массовая база (ρ ворот ≈103%, сортер ≈97%, закон Литтла, методология валидации, сопоставимые модели).
 - [`doc/AREA_MODEL.md`](doc/AREA_MODEL.md) — аналитическая схема расчёта площади (формулы по зонам), верифицированная против расчёта из компоновки (`map/area_model.rs`, кросс-чек в `bench`).
 - [`doc/CITATIONS.md`](doc/CITATIONS.md) — инженерная реалистичность с источниками (в т.ч. спецификация 3D-сортера Ozon: 10 000/ч и 600 направлений).
-- [`doc/PARCEL_JOURNEY_AND_TRUNK.md`](doc/PARCEL_JOURNEY_AND_TRUNK.md) — сквозной маршрут одной посылки (состояния, хронология, ветвления) и устройство конвейерной магистрали с отсеиванием.
-- [`doc/HACKATHON_ANALYSIS.md`](doc/HACKATHON_ANALYSIS.md) — анализ покрытия требований и рисков.
-- [`doc/SCALE_AND_THROUGHPUT.md`](doc/SCALE_AND_THROUGHPUT.md) · [`doc/INDUCTION_RESCALE_SPEC.md`](doc/INDUCTION_RESCALE_SPEC.md) — масштабы модели и план вывода на 100k/ч.
+- [`doc/PARCEL_JOURNEY.md`](doc/PARCEL_JOURNEY.md) — сквозной маршрут одной посылки: состояния, смена носителя, хронология, ветвления.
+- [`doc/WORKLOG.md`](doc/WORKLOG.md) — внутренний журнал работ и аудит покрытия требований.
+- [`doc/ROAD_TO_100K.md`](doc/ROAD_TO_100K.md) — внутренний рабочий документ: масштабы модели, устройство магистрали и план вывода подачи на 100k/ч.
 - [`doc/VIDEO_SCRIPT.md`](doc/VIDEO_SCRIPT.md) — сценарий 7-минутного демо-видео.
 - [`doc/RUN.md`](doc/RUN.md) — порядок воспроизводимой проверки · [`Dockerfile`](Dockerfile).
 - [`doc/figures/`](doc/figures/) — графики метрик · [`analytics/plot_metrics.py`](analytics/plot_metrics.py) — их генератор из CSV.

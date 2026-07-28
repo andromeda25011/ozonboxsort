@@ -7,10 +7,29 @@ Post-processing tools for the sorting-center simulation. Инструменты
 |--------|------------|-------------|
 | `plot_metrics.py` | Графики по CSV-выгрузке метрик (см. ниже) | pandas + matplotlib |
 | `replicate.py` | Прогон N реплик с разными seed → mean / sd / 95% CI по метрикам (методология `doc/ANALYTICAL_MODEL.md` §2) | только стандартная библиотека |
+| `check_docs.py` | Сверка документации с кодом: ссылки, номера строк, флаги CLI | только стандартная библиотека |
 
 Stack: Python 3 + pandas + matplotlib (Agg backend, no display required).
 
-## 0. Replications / Репликации
+## 0. Проверка документации / Doc consistency check
+
+```bash
+python3 analytics/check_docs.py            # из корня репозитория
+python3 analytics/check_docs.py --quiet    # только проблемы (для CI/хуков)
+python3 analytics/check_docs.py --tests    # + сверить заявленное число тестов
+```
+
+Документы ссылаются на код по номерам строк (`world.rs:3508`), и любая правка
+кода их молча ломает: файл выглядит целым, а ведёт читателя не туда. Скрипт
+ловит это. **ERROR** (код возврата 1): битая ссылка на файл, якорь `#LNN` за
+пределами файла, расхождение подписи ссылки и якоря. **WARN**: идентификатор
+рядом со ссылкой найден в файле, но не в указанных строках (признак сдвига
+кода — так были найдены три уехавшие ссылки после правки `cli.rs`/`world.rs`);
+флаг `bench`, которого нет в `cli.rs`; документ, на который никто не ссылается.
+
+Прогонять после каждой заметной правки кода и перед сдачей.
+
+## 1. Replications / Репликации
 
 ```bash
 python3 replicate.py -n 5 --hours 2 --warmup-minutes 30 --scale analytics
@@ -40,9 +59,9 @@ noread                               44.40       14.48       17.98   [      26.4
 
 Здесь полуширина интервала по темпу сортировки — около 20% от оценки; на
 20-минутных прогонах она превышала саму оценку. О том, какой поток показывает
-demo-карта и почему, см. `doc/SCALE_AND_THROUGHPUT.md`.
+demo-карта и почему, см. `doc/ROAD_TO_100K.md` §2.
 
-## 1. Generate the CSV / Сгенерировать CSV
+## 2. Generate the CSV / Сгенерировать CSV
 
 ```bash
 ozonboxsort bench --days 1 --scale analytics --csv metrics.csv
@@ -61,7 +80,7 @@ This emits two files side by side / создаёт два файла рядом:
   nonsort, scrap, noread, misload, fall, seal_fail, tare_empty, live_items,
   jammed_nodes, truck_queue, spawned_per_h, sorted_per_h, delivered_per_h`.
 
-## 2. Plot / Построить графики
+## 3. Plot / Построить графики
 
 ```bash
 python3 plot_metrics.py metrics.csv           # out -> ./figs
@@ -76,7 +95,7 @@ The tool is robust: missing intervals or columns cause a single figure to be
 skipped with a printed `WARNING` instead of crashing. Устойчив к отсутствию
 интервалов/колонок — пропускает график с предупреждением, а не падает.
 
-## 3. Figures / Графики
+## 4. Figures / Графики
 
 - **fig_throughput.png** — system throughput over time (global 1min grain):
   `sorted_per_h` and `delivered_per_h` vs time in hours, dashed target line at
@@ -92,11 +111,11 @@ skipped with a printed `WARNING` instead of crashing. Устойчив к отс
   и сортировки (**Scanner**, **Sorter**), а столбцы отгрузочного контура —
   нулевые: индакшн-контур карты выполнен в масштабе ~1/64 и упирается раньше
   зала, поэтому до ворот поток просто не доходит в объёме, способном их
-  нагрузить (`doc/SCALE_AND_THROUGHPUT.md`). Ворота становятся главным узким
+  нагрузить (`doc/ROAD_TO_100K.md` §2). Ворота становятся главным узким
   местом на полном потоке 100 000 тов/ч — это показано аналитически
   (ρ ≈ 103%, `doc/ANALYTICAL_MODEL.md` §1.1) и проявится на этом графике
   после доведения индакшна до полного масштаба
-  (`doc/INDUCTION_RESCALE_SPEC.md`).
+  (`doc/ROAD_TO_100K.md`).
 - **fig_utilization.png** — per-operation `throughput_per_h` at 1h grain, one
   line per operation (~13 lines). Производительность каждой операции по часам.
 - **fig_quality.png** — quality/loss counts per hour from the global CSV
