@@ -6,7 +6,11 @@
 //! - составные (несколько примитивов, см. [`composite`]): лампа
 //!   ([`LampTovar`] — цилиндр и два параллелепипеда), стол
 //!   ([`TableTovar`] — столешница и четыре ножки-цилиндра), гантель
-//!   ([`DumbbellTovar`] — гриф и два диска).
+//!   ([`DumbbellTovar`] — гриф и два диска), кастрюля ([`PotTovar`] —
+//!   корпус и две ручки), тубус ([`TubusTovar`] — корпус и две заглушки),
+//!   упаковка банок ([`CanPackTovar`] — блок 2×3 банок в термоплёнке),
+//!   сборная посылка ([`BundleTovar`] — две стянутые коробки), канистра
+//!   ([`CanisterTovar`] — корпус и горлышко с крышкой).
 //!
 //! Возможности:
 //!
@@ -52,16 +56,25 @@
 //!     .run();
 //! ```
 
+pub mod bundle;
+pub mod canister;
+pub mod canpack;
 pub mod composite;
 pub mod cylinder;
 pub mod dumbbell;
 pub mod factory;
 pub mod lamp;
 pub mod parallelogram;
+pub mod pot;
+pub mod preview;
 pub mod rng;
 pub mod table;
 pub mod tovar;
+pub mod tubus;
 
+pub use bundle::BundleTovar;
+pub use canister::CanisterTovar;
+pub use canpack::CanPackTovar;
 pub use composite::{CompositeBody, Primitive};
 pub use cylinder::CylinderTovar;
 pub use dumbbell::DumbbellTovar;
@@ -71,9 +84,16 @@ pub use factory::{
 };
 pub use lamp::LampTovar;
 pub use parallelogram::ParallelogramTovar;
+pub use pot::PotTovar;
+pub use preview::{
+    despawn_preview_overlay, spawn_preview_overlay, PreviewOptions, PreviewOverlay,
+    PreviewOverlayPlugin, PreviewSpawnSet, PREVIEW_BACKDROP, PREVIEW_LAYER, PREVIEW_TURN_SPEED,
+};
 pub use table::TableTovar;
 pub use tovar::{
     ActiveManipulation, Barcode, Face, ManipulateConditions, RigidBody, ScanError, Tovar,
-    TovarPhysicsPlugin, BARCODE_FAIL_THRESHOLD, FLOOR_Y, GRAVITY, MANIPULATE_DAMAGE_CHANCE,
-    RESTITUTION, SCAN_UP_MIN_COS,
+    TovarPhysicsPlugin, BARCODE_FAIL_THRESHOLD, FACE_TURN_ANGLE, FLOOR_Y, GRAVITY,
+    MANIPULATE_DAMAGE_CHANCE, MANIPULATE_DAMAGE_MAX, MANIPULATE_DAMAGE_MIN, RESTITUTION,
+    SCAN_UP_MIN_COS,
 };
+pub use tubus::TubusTovar;

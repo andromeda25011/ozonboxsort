@@ -4,9 +4,10 @@
 //! Визуально объект собирается из примитивов Bevy: параллелограмм — из двух
 //! `Extrusion<Triangle2d>`, штрих-код — из примитивов `Rectangle`.
 
-use bevy::math::primitives::{Extrusion, Rectangle as RectPrimitive, Triangle2d};
+use bevy::math::primitives::{Extrusion, Triangle2d};
 use bevy::prelude::*;
 
+use crate::composite::barcode_sticker_parts;
 use crate::tovar::{
     barcode_from_candidates, planar_barcode_placement, Barcode, Face, RigidBody, Tovar,
 };
@@ -51,31 +52,37 @@ impl ParallelogramTovar {
                 name: "front",
                 vertices: [front[0], front[1], front[2], front[3]],
                 normal: Vec3::Z,
+                curved_approximation: false,
             },
             Face {
                 name: "back",
                 vertices: [back[3], back[2], back[1], back[0]],
                 normal: Vec3::NEG_Z,
+                curved_approximation: false,
             },
             Face {
                 name: "bottom",
                 vertices: [back[0], back[1], front[1], front[0]],
                 normal: side_normal(corners[0], corners[1]),
+                curved_approximation: false,
             },
             Face {
                 name: "right",
                 vertices: [back[1], back[2], front[2], front[1]],
                 normal: side_normal(corners[1], corners[2]),
+                curved_approximation: false,
             },
             Face {
                 name: "top",
                 vertices: [back[2], back[3], front[3], front[2]],
                 normal: side_normal(corners[2], corners[3]),
+                curved_approximation: false,
             },
             Face {
                 name: "left",
                 vertices: [back[3], back[0], front[0], front[3]],
                 normal: side_normal(corners[3], corners[0]),
+                curved_approximation: false,
             },
         ];
 
@@ -104,6 +111,22 @@ impl ParallelogramTovar {
         materials: &mut Assets<StandardMaterial>,
         transform: Transform,
     ) -> Entity {
+        let root = commands
+            .spawn((transform, Visibility::default()))
+            .id();
+        self.spawn_visual(root, commands, meshes, materials);
+        commands.entity(root).insert(self);
+        root
+    }
+
+    /// Рисует корпус и наклейку дочерними сущностями `root`.
+    fn spawn_parts(
+        &self,
+        root: Entity,
+        commands: &mut Commands,
+        meshes: &mut Assets<Mesh>,
+        materials: &mut Assets<StandardMaterial>,
+    ) {
         let corners = base_corners(self.edge_a, self.edge_b);
         let tri_a = Triangle2d::new(corners[0], corners[1], corners[2]);
         let tri_b = Triangle2d::new(corners[0], corners[2], corners[3]);
@@ -113,30 +136,13 @@ impl ParallelogramTovar {
             perceptual_roughness: 0.9,
             ..default()
         });
-        let label_material = materials.add(StandardMaterial {
-            base_color: Color::srgb(0.95, 0.95, 0.92),
-            perceptual_roughness: 0.6,
-            ..default()
-        });
-        let stripe_material = materials.add(StandardMaterial {
-            base_color: Color::srgb(0.05, 0.05, 0.05),
-            perceptual_roughness: 0.6,
-            ..default()
-        });
 
-        let barcode = self.barcode.clone();
-        let barcode_normal = barcode.normal;
-        // Оси наклейки: тангенс — вдоль первого ребра грани, битангенс —
-        // перпендикуляр к нему в плоскости грани.
-        let face = &self.faces[barcode.face_index];
+        // Оси наклейки: тангенс — вдоль первого ребра грани (битангенс и
+        // поворот досчитает `barcode_sticker_parts`).
+        let face = &self.faces[self.barcode.face_index];
         let tangent = (face.vertices[1] - face.vertices[0]).normalize();
-        let bitangent = barcode_normal.cross(tangent);
-        let label_rotation = Quat::from_mat3(&Mat3::from_cols(tangent, bitangent, barcode_normal));
+        let sticker_parts = barcode_sticker_parts(meshes, materials, &self.barcode, tangent);
         let depth = self.depth;
-
-        let root = commands
-            .spawn((self, transform, Visibility::default()))
-            .id();
 
         commands.entity(root).with_children(|parent| {
             // Корпус: параллелограмм из двух примитивов Extrusion<Triangle2d>.
@@ -147,34 +153,10 @@ impl ParallelogramTovar {
                 ));
             }
 
-            // Штрих-код: белая подложка + чёрные полосы (примитивы Rectangle),
-            // с небольшим отступом от грани по её нормали против z-fighting.
-            let label_pos = barcode.local_position + barcode_normal * 0.002;
-            parent.spawn((
-                Mesh3d(meshes.add(RectPrimitive::new(barcode.size.x, barcode.size.y))),
-                MeshMaterial3d(label_material),
-                Transform::from_translation(label_pos).with_rotation(label_rotation),
-            ));
-
-            let stripes = 9;
-            let stripe_w = barcode.size.x * 0.6 / stripes as f32;
-            for i in 0..stripes {
-                let t = (i as f32 + 0.5) / stripes as f32 - 0.5;
-                // Полосы разной ширины, как у настоящего штрих-кода.
-                let w = stripe_w * if i % 3 == 0 { 0.9 } else { 0.5 };
-                parent.spawn((
-                    Mesh3d(meshes.add(RectPrimitive::new(w, barcode.size.y * 0.75))),
-                    MeshMaterial3d(stripe_material.clone()),
-                    Transform::from_translation(
-                        label_pos
-                            + label_rotation * Vec3::new(t * barcode.size.x * 0.85, 0.0, 0.002),
-                    )
-                    .with_rotation(label_rotation),
-                ));
+            for part in sticker_parts {
+                parent.spawn(part);
             }
         });
-
-        root
     }
 }
 
@@ -246,6 +228,27 @@ impl Tovar for ParallelogramTovar {
 
     fn body_mut(&mut self) -> &mut RigidBody {
         &mut self.body
+    }
+
+    /// Коробка или конверт — по толщине: конверт [`TovarKind::Konvert`]
+    /// это тот же параллелограмм с высотой, стремящейся к нулю
+    /// ([`crate::factory::KONVERT_HEIGHT`]).
+    fn name(&self) -> &'static str {
+        if self.depth <= crate::factory::KONVERT_HEIGHT {
+            "Конверт"
+        } else {
+            "Коробка"
+        }
+    }
+
+    fn spawn_visual(
+        &self,
+        root: Entity,
+        commands: &mut Commands,
+        meshes: &mut Assets<Mesh>,
+        materials: &mut Assets<StandardMaterial>,
+    ) {
+        self.spawn_parts(root, commands, meshes, materials);
     }
 }
 
@@ -346,6 +349,7 @@ mod tests {
             size: Vec2::ONE,
             normal: Vec3::Z,
             damage: 0.0,
+            code: 0,
         };
         assert!((barcode.read_probability() - 1.0).abs() < 1e-6);
         barcode.apply_damage(BARCODE_FAIL_THRESHOLD / 2.0);
@@ -363,9 +367,8 @@ mod tests {
             let mut t = sample();
             t.manipulate(ManipulateConditions {
                 axis: Vec3::Y,
-                torque: 4.0,
+                angular_speed: 4.0,
                 duration: 1.5,
-                max_angular_speed: 6.0,
             });
             let damage = t.barcode().damage;
             if damage > 0.0 {
@@ -393,9 +396,8 @@ mod tests {
         let mut t = sample();
         t.manipulate(ManipulateConditions {
             axis: Vec3::Y,
-            torque: 4.0,
+            angular_speed: 4.0,
             duration: 1.5,
-            max_angular_speed: 6.0,
         });
         assert!(t.body().active_manipulation.is_some());
     }
