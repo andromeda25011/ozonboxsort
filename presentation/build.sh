@@ -4,11 +4,27 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-TOOLS="/root/.claude/jobs/998b850c/tmp"          # piper binary + voices live here
-PIPER="$TOOLS/piper/piper"
-VOICE="$TOOLS/voices/ru_RU-dmitri-medium.onnx"
-export LD_LIBRARY_PATH="$TOOLS/piper"
-CHROME=google-chrome
+
+# Piper (TTS) and the Russian voice are large downloads, so they live outside
+# the repo. Point TOOLS at the directory holding them, or export PIPER/VOICE
+# directly. See README.md for the one-time download commands.
+#   TOOLS/
+#     piper/piper                        <- binary (+ its .so files)
+#     voices/ru_RU-dmitri-medium.onnx    <- voice (+ .onnx.json)
+TOOLS="${TOOLS:-$HERE/tools}"
+PIPER="${PIPER:-$TOOLS/piper/piper}"
+VOICE="${VOICE:-$TOOLS/voices/ru_RU-dmitri-medium.onnx}"
+CHROME="${CHROME:-google-chrome}"
+export LD_LIBRARY_PATH="$(dirname "$PIPER")${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+for tool in "$PIPER" "$VOICE"; do
+    [ -e "$tool" ] || { echo "ERROR: not found: $tool
+Set TOOLS=/path/to/dir (expects piper/piper and voices/*.onnx inside),
+or set PIPER=/path/to/piper and VOICE=/path/to/voice.onnx explicitly.
+Download instructions: presentation/README.md" >&2; exit 1; }
+done
+command -v "$CHROME" >/dev/null || { echo "ERROR: '$CHROME' not found; set CHROME=/path/to/chrome" >&2; exit 1; }
+command -v ffmpeg >/dev/null || { echo "ERROR: ffmpeg not found" >&2; exit 1; }
 
 build_deck() {
   local deck="$1"; local dir="$HERE/build/$deck"

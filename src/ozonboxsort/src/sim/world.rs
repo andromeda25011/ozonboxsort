@@ -876,7 +876,16 @@ impl SimWorld {
             a.capacity += n.capacity;
         }
         let mut v: Vec<(TileKind, OpAgg)> = by_kind.into_iter().collect();
-        v.sort_by_key(|(k, _)| op_flow_order(*k));
+        // Flow order is the primary key, but several kinds share one rank (all
+        // three conveyor kinds are 13). `HashMap` iteration order is randomized
+        // per process, so without a tie-breaker those rows would come out in a
+        // different order every run and the CSV export would stop being
+        // byte-reproducible for a fixed seed. Break ties by label.
+        v.sort_by(|(a, _), (b, _)| {
+            op_flow_order(*a)
+                .cmp(&op_flow_order(*b))
+                .then_with(|| a.label().cmp(b.label()))
+        });
         v
     }
 
