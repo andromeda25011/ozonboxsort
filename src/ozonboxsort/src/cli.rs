@@ -474,7 +474,8 @@ fn write_csv_reports(
 /// Compact operation name for the CSV (conveyors collapse to one label).
 fn op_label(kind: TileKind) -> &'static str {
     match kind {
-        TileKind::ConveyorStraight | TileKind::ConveyorTurn | TileKind::ConveyorTee => "Conveyor",
+        TileKind::ConveyorStraight | TileKind::ConveyorTurn | TileKind::ConveyorTee
+        | TileKind::ConveyorTeeMerge | TileKind::ConveyorTeeSplit => "Conveyor",
         _ => kind.label(),
     }
 }
@@ -519,13 +520,18 @@ pub fn run_bench(mut args: BenchArgs) -> Result<(), String> {
         args.seed = params.rng_seed;
     }
     let target = params.target_items_per_hour;
-    let design = params.design_inflow_per_hour(4);
+    let dock_ins = map
+        .tiles()
+        .filter(|t| t.kind == TileKind::DockIn)
+        .count();
+    let design = params.design_inflow_per_hour(dock_ins);
     let line = params.sorter_effective_items_per_hour();
 
     let mut world = SimWorld::default();
     world.apply(SimCommand::Start {
         map,
         params: params.clone(),
+        object_trace: false,
     });
     world.apply(SimCommand::SetSpeed(Speed::Max));
 

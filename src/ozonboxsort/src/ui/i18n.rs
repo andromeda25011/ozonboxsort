@@ -50,6 +50,7 @@ pub enum LocKey {
     ActionDirDown,
     ActionDirUp,
     ActionLang,
+    ObjectTrace,
     FooterHint,
 }
 
@@ -85,6 +86,8 @@ pub fn t(lang: Lang, key: LocKey) -> &'static str {
         (Lang::En, LocKey::ActionDirUp) => "Dir +",
         (Lang::Ru, LocKey::ActionLang) => "Язык",
         (Lang::En, LocKey::ActionLang) => "Lang",
+        (Lang::Ru, LocKey::ObjectTrace) => "Трассировка объектов",
+        (Lang::En, LocKey::ObjectTrace) => "Object trace",
         (Lang::Ru, LocKey::FooterHint) => {
             "ЛКМ поставить · ПКМ стереть · R поворот · [ ] направл. · Колёсико зум · СКМ/стрелки панорама · Пробел пауза · Tab скорость · , . спавн · − = направления"
         }
@@ -180,6 +183,35 @@ pub fn status_speed(lang: Lang, speed: &str) -> String {
     }
 }
 
+pub fn status_object_trace_run(lang: Lang) -> String {
+    match lang {
+        Lang::Ru => {
+            "Симуляция · трассировка объектов (консоль) · ускорение выкл".into()
+        }
+        Lang::En => "RUN · object trace (console) · acceleration off".into(),
+    }
+}
+
+pub fn status_object_trace_toggle(lang: Lang, on: bool) -> String {
+    match (lang, on) {
+        (Lang::Ru, true) => {
+            "Трассировка объектов: вкл (при Старте — лог scan/manipulate, без ускорения)".into()
+        }
+        (Lang::Ru, false) => "Трассировка объектов: выкл".into(),
+        (Lang::En, true) => {
+            "Object trace: on (Start logs scan/manipulate; no speed-up)".into()
+        }
+        (Lang::En, false) => "Object trace: off".into(),
+    }
+}
+
+pub fn status_speed_locked(lang: Lang) -> String {
+    match lang {
+        Lang::Ru => "В режиме трассировки только пауза и 1×".into(),
+        Lang::En => "Object-trace mode allows only pause and 1×".into(),
+    }
+}
+
 pub fn status_rot(lang: Lang, rot: u8) -> String {
     match lang {
         Lang::Ru => format!("поворот={rot}"),
@@ -206,6 +238,10 @@ pub fn tile_label(lang: Lang, kind: crate::map::TileKind) -> &'static str {
         (Lang::En, ConveyorTurn) => "Turn",
         (Lang::Ru, ConveyorTee) => "Тройник",
         (Lang::En, ConveyorTee) => "Tee",
+        (Lang::Ru, ConveyorTeeMerge) => "T-слияние",
+        (Lang::En, ConveyorTeeMerge) => "T-merge",
+        (Lang::Ru, ConveyorTeeSplit) => "T-развилка",
+        (Lang::En, ConveyorTeeSplit) => "T-split",
         (Lang::Ru, DockIn) => "ДокВх",
         (Lang::En, DockIn) => "DockIN",
         (Lang::Ru, Depalletizer) => "Депал",
@@ -244,6 +280,10 @@ pub fn palette_entry(lang: Lang, kind: crate::map::TileKind, size: crate::map::T
         (Lang::En, TileKind::ConveyorTurn, _) => "Turn",
         (Lang::Ru, TileKind::ConveyorTee, _) => "Тройник",
         (Lang::En, TileKind::ConveyorTee, _) => "Tee",
+        (Lang::Ru, TileKind::ConveyorTeeMerge, _) => "T-слияние",
+        (Lang::En, TileKind::ConveyorTeeMerge, _) => "T-merge",
+        (Lang::Ru, TileKind::ConveyorTeeSplit, _) => "T-развилка",
+        (Lang::En, TileKind::ConveyorTeeSplit, _) => "T-split",
         (Lang::Ru, TileKind::ConveyorStraight, TileSize::L) => "Конв L",
         (Lang::En, TileKind::ConveyorStraight, TileSize::L) => "Conv L",
         (Lang::Ru, TileKind::DockIn, _) => "Док ВХ",

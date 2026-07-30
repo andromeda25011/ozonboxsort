@@ -615,6 +615,13 @@ pub trait Tovar {
             self.barcode_mut()
                 .apply_damage(rng::range_f32(MANIPULATE_DAMAGE_MIN, MANIPULATE_DAMAGE_MAX));
         }
+        crate::trace::trace_op(format!(
+            "manipulate «{}»: axis {:?}, ω={:.3} rad/s, {:.3} s",
+            self.name(),
+            conditions.axis,
+            conditions.angular_speed,
+            conditions.duration
+        ));
         self.body_mut().active_manipulation = Some(ActiveManipulation {
             conditions,
             elapsed: 0.0,
@@ -633,14 +640,20 @@ pub trait Tovar {
     fn scan(&self, transform: &Transform) -> Result<(), ScanError> {
         let barcode = self.barcode();
         let world_normal = transform.rotation * barcode.normal;
-        if world_normal.dot(Vec3::Y) < SCAN_UP_MIN_COS {
-            return Err(ScanError::BarcodeNotUp);
-        }
-        if rng::chance(barcode.read_probability()) {
+        let result = if world_normal.dot(Vec3::Y) < SCAN_UP_MIN_COS {
+            Err(ScanError::BarcodeNotUp)
+        } else if rng::chance(barcode.read_probability()) {
             Ok(())
         } else {
             Err(ScanError::ReadFailed)
-        }
+        };
+        crate::trace::trace_op(format!(
+            "scan «{}»: {:?} (damage={:.2})",
+            self.name(),
+            result,
+            barcode.damage
+        ));
+        result
     }
 
     /// Толкает объект в сторону `direction` с заданной силой:
@@ -648,6 +661,13 @@ pub trait Tovar {
     fn noise(&mut self, direction: Vec3, force: f32) {
         let dir = direction.normalize_or_zero();
         let mass = self.mass();
+        crate::trace::trace_op(format!(
+            "noise «{}»: dir {:?}, impulse={:.3} N·s (m={:.3} kg)",
+            self.name(),
+            dir,
+            force,
+            mass
+        ));
         self.body_mut().linear_velocity += dir * (force / mass);
     }
 

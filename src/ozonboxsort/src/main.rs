@@ -70,6 +70,7 @@ fn run_gui() {
         .insert_resource(ClearColor(ui::theme::BG_APP))
         .insert_resource(AppMode::Build)
         .insert_resource(ui::Lang::Ru)
+        .insert_resource(ui::ObjectTraceMode::default())
         .insert_resource(EditorState::default())
         .insert_resource(MapRes(demo_map()))
         .insert_resource(ParamsRes(SimParams::default()))
@@ -103,9 +104,11 @@ fn run_gui() {
                 ui::hand_clicks,
                 ui::action_clicks,
                 ui::speed_clicks,
+                ui::object_trace_clicks,
                 ui::style_buttons,
                 ui::refresh_palette_selection,
                 ui::refresh_speed_selection,
+                ui::refresh_object_trace_label,
                 ui::refresh_mode_chrome,
                 ui::refresh_localized,
                 ui::tweak_params,

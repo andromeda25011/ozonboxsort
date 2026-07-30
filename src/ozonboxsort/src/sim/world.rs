@@ -4,7 +4,7 @@ use super::item_gen::{
     generate_item_attrs_cdf, build_dir_cdf, roll_direction_cdf, singul_probability,
     scan_nonsort_probability, noread_probability, fall_probability, ItemAttrs, ShapeKind,
 };
-use super::params::{SimParams, LIVE_ITEMS_SOFT_CAP};
+use super::params::SimParams;
 use super::snapshot::{
     HistorySample, ItemView, NodeView, SimSnapshot, TruckKind, TruckPhase, TruckView,
 };
@@ -61,6 +61,18 @@ impl Speed {
         }
     }
 
+    /// Tab-cycle when object-trace mode forbids acceleration (pause ↔ 1× only).
+    pub fn cycle_realtime(self) -> Self {
+        match self {
+            Speed::Paused => Speed::X1,
+            _ => Speed::Paused,
+        }
+    }
+
+    pub fn is_realtime(self) -> bool {
+        matches!(self, Speed::Paused | Speed::X1)
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Speed::Paused => "PAUSE",
@@ -93,7 +105,12 @@ impl Speed {
 
 #[derive(Debug, Clone)]
 pub enum SimCommand {
-    Start { map: Map, params: SimParams },
+    Start {
+        map: Map,
+        params: SimParams,
+        /// Log libobj `scan` / `manipulate` / `noise` and lock speed to pause/1×.
+        object_trace: bool,
+    },
     Stop,
     SetSpeed(Speed),
     SetParams(SimParams),
@@ -357,7 +374,11 @@ pub fn op_flow_order(kind: TileKind) -> u8 {
         TileKind::ShipBuffer => 10,
         TileKind::DockOut => 11,
         TileKind::ManualSort => 12,
-        TileKind::ConveyorStraight | TileKind::ConveyorTurn | TileKind::ConveyorTee => 13,
+        TileKind::ConveyorStraight
+            | TileKind::ConveyorTurn
+            | TileKind::ConveyorTee
+            | TileKind::ConveyorTeeMerge
+            | TileKind::ConveyorTeeSplit => 13,
         TileKind::Wall | TileKind::Floor => 14,
     }
 }
@@ -368,6 +389,8 @@ pub struct SimWorld {
     pub params: SimParams,
     pub metrics: SimMetrics,
     pub running: bool,
+    /// When true: libobj ops are traced to the log, and speed > 1× is rejected.
+    pub object_trace: bool,
     // BTreeMap (not HashMap) so iteration order is deterministic across processes;
     // several run-time loops draw RNG / schedule events in iteration order, so this
     // is required for `--seed` to reproduce a run bit-for-bit.
@@ -455,6 +478,7 @@ impl Default for SimWorld {
             params: SimParams::default(),
             metrics: SimMetrics::default(),
             running: false,
+            object_trace: false,
             nodes: BTreeMap::new(),
             items: BTreeMap::new(),
             trucks: BTreeMap::new(),
@@ -510,8 +534,13 @@ impl Default for SimWorld {
 impl SimWorld {
     pub fn apply(&mut self, cmd: SimCommand) {
         match cmd {
-            SimCommand::Start { map, params } => self.start(map, params),
+            SimCommand::Start {
+                map,
+                params,
+                object_trace,
+            } => self.start(map, params, object_trace),
             SimCommand::Stop => {
+                libobj::set_operation_trace(false);
                 let params = self.params.clone();
                 let seed = params.rng_seed;
                 *self = Self::default();
@@ -521,6 +550,11 @@ impl SimWorld {
                 self.speed = Speed::Paused;
             }
             SimCommand::SetSpeed(s) => {
+                let s = if self.object_trace && !s.is_realtime() {
+                    Speed::X1
+                } else {
+                    s
+                };
                 self.speed = s;
                 if s != Speed::Paused {
                     self.running = true;
@@ -536,7 +570,7 @@ impl SimWorld {
         }
     }
 
-    fn start(&mut self, map: Map, mut params: SimParams) {
+    fn start(&mut self, map: Map, mut params: SimParams, object_trace: bool) {
         *self = Self::default();
 
         // Analytics: keep full logical direction space (default 400).
@@ -553,6 +587,8 @@ impl SimWorld {
         self.time_debt = 0.0;
         self.adj = build_adjacency(&map);
         self.running = true;
+        self.object_trace = object_trace;
+        libobj::set_operation_trace(object_trace);
         self.speed = Speed::X1;
 
         // Deterministic tile order: HashMap iteration is randomized per process, and
@@ -1119,7 +1155,7 @@ impl SimWorld {
     }
 
     fn push_log(&mut self, item_id: u64, msg: String) {
-        if self.selected_item != Some(item_id) {
+        if !self.object_trace && self.selected_item != Some(item_id) {
             return;
         }
         if let Some(it) = self.items.get_mut(&item_id) {
@@ -1128,6 +1164,41 @@ impl SimWorld {
                 let n = it.log.len() - 64;
                 it.log.drain(0..n);
             }
+        }
+    }
+
+    /// Side-effect-only libobj calls so `manipulate` / `scan` appear in the console.
+    /// Does not override DES scan/routing decisions.
+    fn trace_libobj_at_machine(&mut self, item_id: u64, kind: TileKind, recirc: bool) {
+        if !self.object_trace {
+            return;
+        }
+        let Some(it) = self.items.get(&item_id) else {
+            return;
+        };
+        if !matches!(it.payload, Payload::Parcel) {
+            return;
+        }
+        let shape = it.attrs.shape.to_tovar_shape();
+        let bad = it.attrs.bad_barcode;
+        let mut tovar = libobj::create_tovar(shape, &[]);
+        if bad {
+            tovar.barcode_mut().apply_damage(0.45);
+        }
+        match kind {
+            TileKind::Scanner => {
+                let _ = tovar.scan(&bevy::prelude::Transform::IDENTITY);
+                if recirc {
+                    tovar.manipulate(libobj::ManipulateConditions::for_face_turn(
+                        bevy::prelude::Vec3::Y,
+                        2.0,
+                    ));
+                }
+            }
+            TileKind::ManualSort => {
+                tovar.noise(bevy::prelude::Vec3::X, 0.5);
+            }
+            _ => {}
         }
     }
 
@@ -1151,7 +1222,7 @@ impl SimWorld {
     }
 
     fn spawn_item_at(&mut self, source: NodeId) -> Option<u64> {
-        if self.items.len() >= LIVE_ITEMS_SOFT_CAP {
+        if self.items.len() >= self.params.live_items_soft_cap() {
             return None;
         }
         let attrs = generate_item_attrs_cdf(
@@ -1301,7 +1372,7 @@ impl SimWorld {
             .get(&intake)
             .map(|n| n.capacity.saturating_sub(n.queue.len() as u32))
             .unwrap_or(0);
-        if free == 0 || self.items.len() >= LIVE_ITEMS_SOFT_CAP {
+        if free == 0 || self.items.len() >= self.params.live_items_soft_cap() {
             self.schedule(
                 self.time + 0.2,
                 EventKind::TruckInRelease { truck: truck_id },
@@ -1426,8 +1497,15 @@ impl SimWorld {
                 .map(|t| t.current_kty_target.max(1))
                 .unwrap_or_else(|| self.params.items_per_ktya_in.max(1)) as f32;
             let depal_share = self.params.t_depal.max(0.05) / per_kty;
-            let tipper = SimParams::sample_lognormal(self.params.t_infeed, 0.25, &mut self.rng);
-            let interval = depal_share.max(tipper).max(0.01);
+            // Analytics: tipper runs in batch (§2.2 / ROAD §3.2.2) — depal pace only.
+            // Interactive: keep per-item tipper so Bevy motion stays visible.
+            let interval = if self.params.volume_scale <= 1.0 + f32::EPSILON {
+                depal_share.max(0.01)
+            } else {
+                let tipper =
+                    SimParams::sample_lognormal(self.params.t_infeed, 0.25, &mut self.rng);
+                depal_share.max(tipper).max(0.01)
+            };
             self.schedule(
                 self.time + interval,
                 EventKind::TruckInRelease { truck: truck_id },
@@ -1871,7 +1949,11 @@ impl SimWorld {
             if blocked_for > 2.0
                 && matches!(
                     kind,
-                    TileKind::ConveyorTee | TileKind::ConveyorStraight | TileKind::ConveyorTurn
+                    TileKind::ConveyorTee
+                        | TileKind::ConveyorTeeMerge
+                        | TileKind::ConveyorTeeSplit
+                        | TileKind::ConveyorStraight
+                        | TileKind::ConveyorTurn
                 )
             {
                 if let Some((dest, skip)) = self.jam_drain_goal(head) {
@@ -1935,6 +2017,7 @@ impl SimWorld {
 
     fn apply_machine_effects(&mut self, item_id: u64, node: NodeId, kind: TileKind) {
         let mut late_nonsort = false;
+        let mut recirc = false;
         let note = {
             let Some(it) = self.items.get_mut(&item_id) else {
                 return;
@@ -1982,6 +2065,7 @@ impl SimWorld {
                             } else {
                                 it.pending_rescan = true;
                                 it.rescan_at = Some(node);
+                                recirc = true;
                                 note = Some(format!(
                                     "t={:.2} rescan fail -> recirc {}/{}",
                                     self.time, it.attrs.retry_count, self.params.n_retry
@@ -1995,6 +2079,7 @@ impl SimWorld {
                             // §2.6: first noread opens the retry loop; N_retry counts rescans only.
                             it.pending_rescan = true;
                             it.rescan_at = Some(node);
+                            recirc = true;
                             note = Some(format!(
                                 "t={:.2} scan no-read -> recirc (retries left {})",
                                 self.time, self.params.n_retry
@@ -2061,6 +2146,7 @@ impl SimWorld {
         if let Some(msg) = note {
             self.push_log(item_id, msg);
         }
+        self.trace_libobj_at_machine(item_id, kind, recirc);
     }
 
     fn on_service_done(&mut self, item: u64, node: NodeId) {
@@ -2831,7 +2917,7 @@ impl SimWorld {
                 return;
             }
         }
-        if self.items.len() >= LIVE_ITEMS_SOFT_CAP {
+        if self.items.len() >= self.params.live_items_soft_cap() {
             self.defer_flush(sink);
             return;
         }
@@ -3048,7 +3134,7 @@ impl SimWorld {
             }
             return false;
         }
-        if self.items.len() >= LIVE_ITEMS_SOFT_CAP {
+        if self.items.len() >= self.params.live_items_soft_cap() {
             if let Some(n) = self.nodes.get_mut(&node) {
                 n.jammed = true;
             }
@@ -3368,7 +3454,7 @@ impl SimWorld {
         if staged < need {
             return;
         }
-        if self.items.len() >= LIVE_ITEMS_SOFT_CAP {
+        if self.items.len() >= self.params.live_items_soft_cap() {
             self.schedule(self.time + 0.5, EventKind::FlushRollcage { cluster });
             return;
         }
@@ -3503,23 +3589,21 @@ impl SimWorld {
             .count() as u32
     }
 
-    /// Soft cap: leave slack so merges can drain. Absolute ceiling matters on
-    /// tee-heavy demo maps where relative capacity is huge.
+    /// Soft cap: leave ~⅓ slack so merges can drain (ROAD_TO_100K §3 / §4.2.2).
+    /// Interactive also clamps to 72 for Bevy sprite budget.
     fn belt_soft_cap(&self) -> u32 {
-        let cells = self
+        let slots: u32 = self
             .nodes
             .values()
             .filter(|n| n.kind.is_conveyor())
-            .count() as u32;
-        let slots = cells.saturating_mul(
-            self.nodes
-                .values()
-                .find(|n| n.kind.is_conveyor())
-                .map(|n| n.capacity)
-                .unwrap_or(3),
-        );
+            .map(|n| n.capacity)
+            .sum();
         let relative = (slots * 2 / 3).max(40);
-        relative.min(72)
+        if self.params.volume_scale <= 1.0 + f32::EPSILON {
+            relative
+        } else {
+            relative.min(72)
+        }
     }
 
     /// Next hop toward `goal`, preferring a neighbor that still has a free slot.

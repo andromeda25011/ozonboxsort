@@ -4,7 +4,7 @@
 //! This is the second, independent path to the facility-area number. The first path
 //! (`area.rs`, `AreaReport`) measures the placed map; this module predicts the same
 //! zone breakdown by formula. The `analytical_scheme_matches_map` test keeps the two
-//! in exact agreement, so the ~17.8k m² claim is cross-checked analytics ↔ simulation.
+//! in exact agreement, so the facility-area claim is cross-checked analytics ↔ simulation.
 
 use crate::map::area::{Zone, CELL_M2};
 use crate::map::demo::{DEMO_DIRS_PER_SORTER, DEMO_GATES, DEMO_SORTERS};
@@ -20,6 +20,8 @@ pub struct AreaScheme {
     pub n_gates: i32,
     /// Inbound docks (`D`).
     pub n_docks: i32,
+    /// Parallel trunk-band lanes (`K`, ROAD_TO_100K §4).
+    pub trunk_lanes: i32,
     /// Top margin before the first line (`Y0`).
     pub line_y0: i32,
     /// Building width in cells (`W`, fixed layout columns).
@@ -45,9 +47,11 @@ impl AreaScheme {
             n_sorters: DEMO_SORTERS,
             chutes_per_sorter: DEMO_DIRS_PER_SORTER as i32,
             n_gates: DEMO_GATES as i32,
-            n_docks: 4,
+            n_docks: 8,
+            trunk_lanes: 10,
             line_y0: 3,
-            width: 37,
+            // GATE_X + 6 with TRUNK_LANES=10 → SCAN_X=23 → GATE_X=40 → width 46.
+            width: 46,
         }
     }
 
@@ -59,6 +63,7 @@ impl AreaScheme {
             self.n_gates,
             self.n_docks,
         );
+        let k = self.trunk_lanes.max(1);
         let pitch = c + 2;
 
         // §2 building envelope.
@@ -69,10 +74,15 @@ impl AreaScheme {
         let h = manual_y + 6;
         let w = self.width;
 
-        // §4 transport decomposition.
+        // §4 transport decomposition (ROAD_TO_100K §4.5.3) + dual one-way trunk:
+        // U-turn rows sit on turn_lo/turn_hi (±1 outside island span) → +2 rows × K lanes,
+        // minus one cell absorbed into the pair-0 nonsort divert at turn_hi.
+        let trunk = (manual_y - self.line_y0 + 1)
+            + (k - 1) * (y_last - self.line_y0 + 1)
+            + (k * 2 - 1);
         let transport = 4 * d // dock feed belts
             + 3 * ns // line approaches to singulator/scanner
-            + (manual_y - self.line_y0 + 1) // trunk column incl. nonsort branch
+            + trunk
             + 3 * ns // §2.6 recirculation loops
             + 2 * ns // island exit (scan tee + post-sorter belt)
             + ns * c // chute feed column
@@ -83,7 +93,8 @@ impl AreaScheme {
             + 2 // spine → ship link
             + (2 * (g - 1) + 1) // gate feed column
             + g // gate approach belts
-            + 13; // nonsort row (4 before + 9 after ManualSort)
+            // nonsort row: east across band remainder + island corridor + after ManualSort
+            + (13 + (k - 1));
 
         // §3 equipment per zone.
         let zones = [

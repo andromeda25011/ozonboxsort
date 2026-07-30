@@ -24,7 +24,10 @@ pub const ANALYTICS_ROLLCAGS_PER_TRUCK_OUT: u32 = 16;
 pub const ANALYTICS_KTYA_OPEN_PER_HOUR: f32 = 3_700.0;
 
 pub const INTERACTIVE_VOLUME_SCALE: f32 = 64.0;
+/// Interactive / GUI soft cap — keeps Bevy item sprites bounded.
 pub const LIVE_ITEMS_SOFT_CAP: usize = 2_400;
+/// Analytics soft cap — chute residences + band WIP (ROAD_TO_100K §4.2.1).
+pub const ANALYTICS_LIVE_ITEMS_SOFT_CAP: usize = 32_000;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SimParams {
@@ -164,12 +167,13 @@ impl SimParams {
 
     pub fn analytics() -> Self {
         let trucks_per_h = ANALYTICS_PALLETS_PER_HOUR / ANALYTICS_PALLETS_PER_TRUCK as f32;
-        let docks = 4.0_f32;
+        // Eight inbound docks (ROAD_TO_100K §4.1): one M-belt ≈13.6k/h each.
+        let docks = 8.0_f32;
         let arr_truck_in = 3600.0 / (trucks_per_h / docks);
         Self {
             spawn_rate: 1.0,
             num_directions: ANALYTICS_NUM_DIRECTIONS,
-            dir_pareto: 1.16,
+            dir_pareto: 0.65, // ROAD_TO_100K §1 [Д]: flatten Zipf so island 0 ≤ sorter rating
             shape_mix: ShapeMix {
                 korobka: 0.50,
                 soft_pack: 0.20,
@@ -429,6 +433,16 @@ impl SimParams {
     pub fn sorter_effective_items_per_hour(&self) -> f32 {
         let avail = self.mtbf_sort / (self.mtbf_sort + self.mttr_sort).max(1.0);
         self.design_sorter_items_per_hour() * avail
+    }
+
+    /// Soft live-item ceiling: interactive stays small for Bevy; analytics lifts to
+    /// chute+in-flight headroom (ROAD_TO_100K §3.2).
+    pub fn live_items_soft_cap(&self) -> usize {
+        if self.volume_scale <= 1.0 + f32::EPSILON {
+            ANALYTICS_LIVE_ITEMS_SOFT_CAP
+        } else {
+            LIVE_ITEMS_SOFT_CAP
+        }
     }
 
     /// Soft close for under-filled chute KTYa.

@@ -1,24 +1,32 @@
 //! Conveyor sprite handles and placeholder colors.
 //!
-//! Asset naming: `conveyor-{m|l}-{kind}-{frame}.png`
-//! - kind 0 = **straight** (drawn **eastbound** `>`; rotate 0/90/180/270° for E/N/W/S)
-//! - kind 1 = **turn** 90° (base art: in=W, out=N; rotate for other corners)
+//! Asset naming: `conveyor-{s|m|l}-{kind}-{frame}.png`
+//! - kind 0 = **straight** — west → east
+//! - kind 1 = **turn** 90° — inbound west, outbound north (CCW)
 //! - frame 0/1 = animation
 //!
-//! Per `doc/sprite.md`: one straight + one turn per size — orientation is a transform,
-//! not a second pre-drawn axis sheet.
+//! T-junctions (S only for now): `conveyor-s-2-{variant}-{frame}.png`
+//! - variant 0 = **merge** — N+S in, W out
+//! - variant 1 = **split** — W in, N+S out
 
 use bevy::prelude::*;
 use crate::map::{Rot, TileKind, TileSize};
 
 const KIND_STRAIGHT: usize = 0;
 const KIND_TURN: usize = 1;
+/// Sprite-family index for T art (files use `2` in the name).
+pub const KIND_TEE: usize = 2;
+pub const TEE_MERGE: usize = 0;
+pub const TEE_SPLIT: usize = 1;
 
 #[derive(Resource, Default)]
 pub struct GameAssets {
-    /// [kind][frame] — kind 0 straight, kind 1 turn.
+    /// [kind 0|1][frame] — straight / turn.
+    pub conveyor_s: [[Handle<Image>; 2]; 2],
     pub conveyor_m: [[Handle<Image>; 2]; 2],
     pub conveyor_l: [[Handle<Image>; 2]; 2],
+    /// S T-junctions: [variant 0=merge|1=split][frame].
+    pub conveyor_s_tee: [[Handle<Image>; 2]; 2],
     /// DejaVu Sans Mono — covers Latin + Cyrillic (Bevy default lacks RU glyphs).
     pub font: Handle<Font>,
     pub loaded: bool,
@@ -27,10 +35,18 @@ pub struct GameAssets {
 pub fn load_assets(mut assets: ResMut<GameAssets>, asset_server: Res<AssetServer>) {
     for kind in 0..2 {
         for frame in 0..2 {
+            let s = format!("conveyor-s-{kind}-{frame}.png");
             let m = format!("conveyor-m-{kind}-{frame}.png");
             let l = format!("conveyor-l-{kind}-{frame}.png");
+            assets.conveyor_s[kind][frame] = asset_server.load(s);
             assets.conveyor_m[kind][frame] = asset_server.load(m);
             assets.conveyor_l[kind][frame] = asset_server.load(l);
+        }
+    }
+    for variant in 0..2 {
+        for frame in 0..2 {
+            let path = format!("conveyor-s-2-{variant}-{frame}.png");
+            assets.conveyor_s_tee[variant][frame] = asset_server.load(path);
         }
     }
     assets.font = asset_server.load("fonts/ui.ttf");
@@ -45,6 +61,7 @@ pub fn ui_font(assets: &GameAssets, size: f32) -> TextFont {
     }
 }
 
+/// Straight/turn sheet lookup. For T-junctions use [`conveyor_tee_image`].
 pub fn conveyor_image<'a>(
     assets: &'a GameAssets,
     size: TileSize,
@@ -54,23 +71,42 @@ pub fn conveyor_image<'a>(
     let frame = frame & 1;
     let kind = kind & 1;
     match size {
+        TileSize::S => Some(&assets.conveyor_s[kind][frame]),
+        TileSize::M => Some(&assets.conveyor_m[kind][frame]),
         TileSize::L => Some(&assets.conveyor_l[kind][frame]),
-        TileSize::M | TileSize::S => Some(&assets.conveyor_m[kind][frame]),
     }
 }
 
-/// Sprite sheet kind: 0 = straight, 1 = turn.
-/// Tees use colored placeholders — straight art on a merge looks like broken overlapping belts.
+pub fn conveyor_tee_image<'a>(
+    assets: &'a GameAssets,
+    variant: usize,
+    frame: usize,
+) -> Option<&'a Handle<Image>> {
+    let variant = variant & 1;
+    let frame = frame & 1;
+    Some(&assets.conveyor_s_tee[variant][frame])
+}
+
+/// Sprite sheet selector for non-tee belts. Tees go through [`tee_sprite_variant`].
 pub fn conveyor_sprite_kind(kind: TileKind) -> Option<usize> {
     match kind {
         TileKind::ConveyorStraight => Some(KIND_STRAIGHT),
         TileKind::ConveyorTurn => Some(KIND_TURN),
-        TileKind::ConveyorTee => None,
         _ => None,
     }
 }
 
-/// Z rotation for the base art (straight faces E; turn base is W→N).
+/// `Some(TEE_MERGE|TEE_SPLIT)` when this tile has T art.
+pub fn tee_sprite_variant(kind: TileKind) -> Option<usize> {
+    match kind {
+        TileKind::ConveyorTeeMerge => Some(TEE_MERGE),
+        TileKind::ConveyorTeeSplit => Some(TEE_SPLIT),
+        // Divert tee has no dedicated sheet yet — leave as placeholder.
+        _ => None,
+    }
+}
+
+/// Z rotation for base art (straight faces E; turn/merge/split bases as documented).
 pub fn conveyor_rotation(rot: Rot) -> f32 {
     rot.as_radians()
 }
@@ -94,7 +130,9 @@ pub fn placeholder_color(kind: TileKind) -> Color {
         TileKind::DockOut => Color::srgb(0.7, 0.3, 0.35),
         TileKind::ConveyorStraight => Color::srgb(0.5, 0.5, 0.55),
         TileKind::ConveyorTurn => Color::srgb(0.55, 0.5, 0.35),
-        TileKind::ConveyorTee => Color::srgb(0.42, 0.58, 0.52), // junction; labeled on map
+        TileKind::ConveyorTee => Color::srgb(0.42, 0.58, 0.52),
+        TileKind::ConveyorTeeMerge => Color::srgb(0.35, 0.55, 0.48),
+        TileKind::ConveyorTeeSplit => Color::srgb(0.48, 0.55, 0.35),
     }
 }
 

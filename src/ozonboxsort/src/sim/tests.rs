@@ -18,11 +18,13 @@ fn demo_matches_analytics_counts() {
     let gates = map.tiles().filter(|t| t.kind == TileKind::DockOut).count();
     let ships = map.tiles().filter(|t| t.kind == TileKind::ShipBuffer).count();
     let manuals = map.tiles().filter(|t| t.kind == TileKind::ManualSort).count();
+    let docks = map.tiles().filter(|t| t.kind == TileKind::DockIn).count();
     assert_eq!(sorters, DEMO_SORTERS as usize);
     assert_eq!(chutes, DEMO_CHUTES as usize);
     assert_eq!(gates, DEMO_GATES as usize);
     assert_eq!(ships, 1);
     assert_eq!(manuals, 1);
+    assert_eq!(docks, 8, "ROAD_TO_100K §4: eight inbound docks");
 }
 
 #[test]
@@ -94,10 +96,7 @@ fn same_seed_is_reproducible() {
         let mut w = SimWorld::default();
         let mut p = SimParams::analytics();
         p.rng_seed = 20_240_718;
-        w.apply(SimCommand::Start {
-            map: demo_map(),
-            params: p,
-        });
+        w.apply(SimCommand::Start { map: demo_map(), params: p, object_trace: false, });
         w.apply(SimCommand::SetSpeed(Speed::Max));
         w.step_until(600.0);
         let m = &w.metrics;
@@ -158,7 +157,7 @@ fn sim_delivers_items() {
     params.amr_batch = 2;
     params.n_amr = 4;
     params.rng_seed = 1;
-    world.apply(SimCommand::Start { map, params });
+    world.apply(SimCommand::Start { map, params, object_trace: false });
     world.apply(SimCommand::SetSpeed(Speed::Max));
     world.step_until(300.0);
     let snap = world.snapshot();
@@ -195,7 +194,7 @@ fn trucks_complete_cycle() {
     params.cap_pallet_buffer = 20;
     params.init_tare_pool = 500;
     params.rng_seed = 3;
-    world.apply(SimCommand::Start { map, params });
+    world.apply(SimCommand::Start { map, params, object_trace: false });
     world.apply(SimCommand::SetSpeed(Speed::Max));
     world.step_until(600.0);
     let snap = world.snapshot();
@@ -218,10 +217,7 @@ fn trucks_complete_cycle() {
 fn stop_clears_graph() {
     let map = demo_map();
     let mut world = SimWorld::default();
-    world.apply(SimCommand::Start {
-        map,
-        params: SimParams::default(),
-    });
+    world.apply(SimCommand::Start { map, params: SimParams::default(), object_trace: false, });
     world.step_until(2.0);
     assert!(!world.snapshot().nodes.is_empty());
     world.apply(SimCommand::Stop);
@@ -235,7 +231,7 @@ fn keeps_400_logical_directions_one_to_one() {
     let mut world = SimWorld::default();
     let mut params = SimParams::default();
     params.num_directions = ANALYTICS_NUM_DIRECTIONS;
-    world.apply(SimCommand::Start { map, params });
+    world.apply(SimCommand::Start { map, params, object_trace: false });
     assert_eq!(world.params.num_directions, 400);
     assert_eq!(world.chute_count(), DEMO_CHUTES as usize);
     assert_ne!(world.sink_for_dir(0), world.sink_for_dir(15));
@@ -297,7 +293,8 @@ fn sorter_does_not_reach_foreign_direction_chutes() {
             }
         }
     }
-    for dir in 0..40u16 {
+    for r in 0..40u16 {
+        let dir = r * DEMO_SORTERS as u16; // island 0 owns 0,10,20,…
         let sink = map
             .tiles()
             .find(|t| t.kind == TileKind::Sink && t.sink_dir == dir)
@@ -305,7 +302,7 @@ fn sorter_does_not_reach_foreign_direction_chutes() {
             .node_id();
         assert!(seen.contains(&sink), "sorter0 must reach own dir {dir}");
     }
-    let foreign = DEMO_DIRS - 1;
+    let foreign = 1u16; // island 1
     assert_ne!(sorter_for_dir(foreign), 0);
     let foreign_sink = map
         .tiles()
@@ -446,6 +443,8 @@ fn belt_tiles_are_single_file() {
     // hard deadlocks; soft_cap still throttles intake (§2.3 singulation pressure).
     assert_eq!(TileKind::ConveyorStraight.default_capacity(), 3);
     assert_eq!(TileKind::ConveyorTee.default_capacity(), 3);
+    assert_eq!(TileKind::ConveyorTeeMerge.default_capacity(), 3);
+    assert_eq!(Tile::new(CellPos::new(0, 0), TileKind::ConveyorTeeSplit).capacity(), 1);
     assert_eq!(TileKind::Buffer.default_capacity(), 6);
     let mainline = Tile {
         pos: CellPos::new(0, 0),
@@ -464,10 +463,7 @@ fn logical_dir_399_maps_to_last_chute() {
     let map = demo_map();
     let mut world = SimWorld::default();
     let params = SimParams::default();
-    world.apply(SimCommand::Start {
-        map: map.clone(),
-        params,
-    });
+    world.apply(SimCommand::Start { map: map.clone(), params, object_trace: false, });
     assert_eq!(world.params.num_directions, 400);
     let last = map
         .tiles()
@@ -494,7 +490,7 @@ fn jam_bounce_does_not_lose_items() {
     params.pallets_per_truck_out = 12;
     params.rollcages_per_truck_out = 12;
     params.rng_seed = 7;
-    world.apply(SimCommand::Start { map, params });
+    world.apply(SimCommand::Start { map, params, object_trace: false });
     world.apply(SimCommand::SetSpeed(Speed::Max));
     world.step_until(30.0);
     let snap = world.snapshot();
@@ -524,7 +520,7 @@ fn interactive_does_not_stall_for_hours() {
     let mut world = SimWorld::default();
     let mut params = SimParams::interactive();
     params.rng_seed = 1;
-    world.apply(SimCommand::Start { map, params });
+    world.apply(SimCommand::Start { map, params, object_trace: false });
     world.apply(SimCommand::SetSpeed(Speed::Max));
 
     let mut last_spawned = 0u64;

@@ -51,6 +51,7 @@ pub fn editor_keyboard(
     mut params: ResMut<ParamsRes>,
     mut rebuild: ResMut<crate::view::RebuildMap>,
     lang: Res<crate::ui::i18n::Lang>,
+    object_trace: Res<crate::ui::ObjectTraceMode>,
 ) {
     if keys.just_pressed(KeyCode::Escape) && *mode == AppMode::Build {
         editor.brush = None;
@@ -135,10 +136,14 @@ pub fn editor_keyboard(
                 sim.0.apply(SimCommand::Start {
                     map: map.0.clone(),
                     params: params.0.clone(),
+                    object_trace: object_trace.0,
                 });
                 params.0.num_directions = sim.0.params.num_directions;
                 *mode = AppMode::Run;
                 editor.status = crate::ui::i18n::status_run(*lang).into();
+                if object_trace.0 {
+                    editor.status = crate::ui::i18n::status_object_trace_run(*lang);
+                }
             }
             AppMode::Run => {
                 sim.0.apply(SimCommand::Stop);
@@ -150,7 +155,11 @@ pub fn editor_keyboard(
     }
 
     if keys.just_pressed(KeyCode::Tab) && *mode == AppMode::Run {
-        let next = sim.0.speed.cycle();
+        let next = if sim.0.object_trace {
+            sim.0.speed.cycle_realtime()
+        } else {
+            sim.0.speed.cycle()
+        };
         sim.0.apply(SimCommand::SetSpeed(next));
         editor.status = crate::ui::i18n::status_speed(*lang, next.label());
     }

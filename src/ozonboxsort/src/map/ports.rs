@@ -68,7 +68,8 @@ pub fn ports_for(tile: &Tile) -> Vec<(Dir, PortSide)> {
             vec![(inn, PortSide::In), (out, PortSide::Out)]
         }
         TileKind::ConveyorTee => {
-            // T-junction belt: merge/peel like a spur, still singulated (not storage).
+            // Through-divert: continue on N/S and exchange on E/W. Used sparingly
+            // where traffic must pass a junction and also peel/merge.
             let inn = [
                 tile.rot.apply_dir(Dir::W),
                 tile.rot.apply_dir(Dir::N),
@@ -87,6 +88,26 @@ pub fn ports_for(tile: &Tile) -> Vec<(Dir, PortSide)> {
                 v.push((d, PortSide::Out));
             }
             v
+        }
+        TileKind::ConveyorTeeMerge => {
+            // Art `conveyor-*-2-0`: N+S in, W out at Rot(0).
+            let inn = [tile.rot.apply_dir(Dir::N), tile.rot.apply_dir(Dir::S)];
+            let out = tile.rot.apply_dir(Dir::W);
+            vec![
+                (inn[0], PortSide::In),
+                (inn[1], PortSide::In),
+                (out, PortSide::Out),
+            ]
+        }
+        TileKind::ConveyorTeeSplit => {
+            // Art `conveyor-*-2-1`: W in, N+S out at Rot(0).
+            let inn = tile.rot.apply_dir(Dir::W);
+            let out = [tile.rot.apply_dir(Dir::N), tile.rot.apply_dir(Dir::S)];
+            vec![
+                (inn, PortSide::In),
+                (out[0], PortSide::Out),
+                (out[1], PortSide::Out),
+            ]
         }
         TileKind::DockIn => {
             let out = tile.rot.apply_dir(Dir::E);

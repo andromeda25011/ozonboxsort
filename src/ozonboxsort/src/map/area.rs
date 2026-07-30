@@ -79,7 +79,8 @@ pub fn zone_of(kind: TileKind) -> Zone {
         TileKind::ShipBuffer => Zone::ShipBuffer,
         TileKind::DockOut => Zone::Dispatch,
         TileKind::ManualSort => Zone::Nonsort,
-        TileKind::ConveyorStraight | TileKind::ConveyorTurn | TileKind::ConveyorTee => {
+        TileKind::ConveyorStraight | TileKind::ConveyorTurn | TileKind::ConveyorTee
+        | TileKind::ConveyorTeeMerge | TileKind::ConveyorTeeSplit => {
             Zone::Transport
         }
         TileKind::Wall | TileKind::Floor => Zone::Structure,

@@ -2,10 +2,11 @@
 
 use bevy::prelude::*;
 use crate::assets::{
-    conveyor_image, conveyor_rotation, conveyor_sprite_kind, placeholder_color, GameAssets,
+    conveyor_image, conveyor_rotation, conveyor_sprite_kind, conveyor_tee_image,
+    placeholder_color, tee_sprite_variant, GameAssets, KIND_TEE,
 };
 use crate::build::MapRes;
-use crate::map::{NodeId, TileKind, TILE_PX};
+use crate::map::{NodeId, TileKind, TileSize, TILE_PX};
 use crate::sim::SnapCache;
 use crate::ui::i18n::{self, Lang};
 use crate::AppMode;
@@ -34,9 +35,11 @@ pub struct FloorRoot;
 
 #[derive(Component)]
 pub struct AnimFrame {
-    /// 0 = straight sheet, 1 = turn sheet.
+    /// 0 = straight, 1 = turn, 2 = tee family.
     pub kind: usize,
-    pub size_is_l: bool,
+    /// For tees: 0 = merge, 1 = split. Unused for straight/turn.
+    pub tee_variant: usize,
+    pub size: TileSize,
     pub t: f32,
 }
 
@@ -109,12 +112,13 @@ pub fn rebuild_map_visuals(
 
         if let Some(sprite_kind) = conveyor_sprite_kind(tile.kind) {
             let rot = conveyor_rotation(tile.rot);
+            let sprite_size = conveyor_draw_size(tile.size, sprite_kind);
             if let Some(handle) = conveyor_image(&assets, tile.size, sprite_kind, 0) {
                 commands.spawn((
                     MapTileVisual,
                     Sprite {
                         image: handle.clone(),
-                        custom_size: Some(size),
+                        custom_size: Some(sprite_size),
                         color: if err {
                             Color::srgb(1.0, 0.4, 0.4)
                         } else {
@@ -126,7 +130,8 @@ pub fn rebuild_map_visuals(
                         .with_rotation(Quat::from_rotation_z(rot)),
                     AnimFrame {
                         kind: sprite_kind,
-                        size_is_l: matches!(tile.size, crate::map::TileSize::L),
+                        tee_variant: 0,
+                        size: tile.size,
                         t: 0.0,
                     },
                 ));
@@ -134,7 +139,36 @@ pub fn rebuild_map_visuals(
             }
         }
 
-        // Missing art → colored placeholder; machines + tees get a caption.
+        if let Some(variant) = tee_sprite_variant(tile.kind) {
+            let rot = conveyor_rotation(tile.rot);
+            let sprite_size = conveyor_draw_size(tile.size, KIND_TEE);
+            if let Some(handle) = conveyor_tee_image(&assets, variant, 0) {
+                commands.spawn((
+                    MapTileVisual,
+                    Sprite {
+                        image: handle.clone(),
+                        custom_size: Some(sprite_size),
+                        color: if err {
+                            Color::srgb(1.0, 0.4, 0.4)
+                        } else {
+                            Color::WHITE
+                        },
+                        ..default()
+                    },
+                    Transform::from_xyz(wx, wy, 0.0)
+                        .with_rotation(Quat::from_rotation_z(rot)),
+                    AnimFrame {
+                        kind: KIND_TEE,
+                        tee_variant: variant,
+                        size: tile.size,
+                        t: 0.0,
+                    },
+                ));
+                continue;
+            }
+        }
+
+        // Missing art → colored placeholder; machines get a caption (divert tees too).
         let mut color = placeholder_color(tile.kind);
         if err {
             color = Color::srgb(1.0, 0.2, 0.2);
@@ -153,7 +187,10 @@ pub fn rebuild_map_visuals(
         // Label as a sibling (not a Sprite child): Bevy 0.17 Text2d under Sprite
         // often fails to show, which left tees unlabeled on the map.
         if let Some(caption) = label {
-            let font_size = if matches!(tile.kind, TileKind::ConveyorTee) {
+            let font_size = if matches!(
+                tile.kind,
+                TileKind::ConveyorTee | TileKind::ConveyorTeeMerge | TileKind::ConveyorTeeSplit
+            ) {
                 11.0
             } else {
                 12.0
@@ -175,8 +212,10 @@ pub fn rebuild_map_visuals(
 fn map_tile_caption(lang: Lang, tile: &crate::map::Tile) -> Option<String> {
     use TileKind::*;
     match tile.kind {
-        // Straight/turn keep sprite-only look; tees are junctions — always label them.
-        ConveyorStraight | ConveyorTurn | Floor | Wall => None,
+        // Belts with art stay sprite-only; divert tee (no sheet) keeps a short label.
+        ConveyorStraight | ConveyorTurn | ConveyorTeeMerge | ConveyorTeeSplit | Floor | Wall => {
+            None
+        }
         ConveyorTee => Some(i18n::tile_label(lang, ConveyorTee).to_string()),
         Sink => Some(format!(
             "{}{}",
@@ -204,14 +243,23 @@ pub fn animate_belts(
     for (mut sprite, mut anim) in &mut q {
         anim.t += time.delta_secs();
         let frame = if anim.t % 0.4 < 0.2 { 0 } else { 1 };
-        let size = if anim.size_is_l {
-            crate::map::TileSize::L
-        } else {
-            crate::map::TileSize::M
-        };
-        if let Some(h) = conveyor_image(&assets, size, anim.kind, frame) {
+        if anim.kind == KIND_TEE {
+            if let Some(h) = conveyor_tee_image(&assets, anim.tee_variant, frame) {
+                sprite.image = h.clone();
+            }
+        } else if let Some(h) = conveyor_image(&assets, anim.size, anim.kind, frame) {
             sprite.image = h.clone();
         }
+    }
+}
+
+/// On-screen size for conveyor art (S straight 64×32, S turn/tee 32×32).
+fn conveyor_draw_size(size: TileSize, sprite_kind: usize) -> Vec2 {
+    match size {
+        TileSize::S if sprite_kind == 0 => Vec2::new(TILE_PX, TILE_PX * 0.5),
+        TileSize::S => Vec2::splat(TILE_PX * 0.5),
+        TileSize::M => Vec2::splat(TILE_PX),
+        TileSize::L => Vec2::splat(TILE_PX * 2.0),
     }
 }
 

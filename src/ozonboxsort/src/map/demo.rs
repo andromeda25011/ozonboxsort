@@ -4,37 +4,49 @@
 //! - `Sink.sink_dir` = logical shipping **direction** (0..399)
 //! - `DockOut.sink_dir` = outbound **gate** id (0..23)
 //!
-//! Induction / noread / nonsort package flow uses **conveyors** (+ tees), not storage buffers.
-//! `Buffer` / `ShipBuffer` only where analytics means a real accumulator (KTYa / ship).
+//! Trunk = dual one-way M-lanes (N/S pairs) with junctions only where traffic
+//! actually peels or merges — not a solid carpet of tees (ROAD_TO_100K §4 capacity,
+//! readable geometry).
 
 use super::{CellPos, Map, MapDocument, Rot, Tile, TileKind, TileSize};
 
 pub const DEMO_SORTERS: i32 = 10;
 pub const DEMO_DIRS: u16 = 400;
 pub const DEMO_DIRS_PER_SORTER: u16 = 40;
-/// Outbound truck bays (§6.1) — not sort chutes.
 pub const DEMO_GATES: u16 = 24;
-/// Physical direction chutes (= DEMO_DIRS).
 pub const DEMO_CHUTES: u16 = DEMO_DIRS;
 
-const DOCK_LINES: [&[i32]; 4] = [&[0, 1, 2], &[3, 4], &[5, 6, 7], &[8, 9]];
+/// Eight inbound docks (§4): one M-belt ≈13.6k/h → eight cover 100k/h.
+const DOCK_LINES: [&[i32]; 8] = [
+    &[0],
+    &[1],
+    &[2],
+    &[3],
+    &[4, 5],
+    &[6],
+    &[7],
+    &[8, 9],
+];
 
-const CHUTE_ROWS: i32 = DEMO_DIRS_PER_SORTER as i32; // 40
+const CHUTE_ROWS: i32 = DEMO_DIRS_PER_SORTER as i32;
 const LINE_PITCH: i32 = CHUTE_ROWS + 2;
 const LINE_Y0: i32 = 3;
 
+/// Parallel trunk lanes (5 northbound + 5 southbound pairs).
+const TRUNK_LANES: i32 = 10;
 const TRUNK_X: i32 = 9;
-const SCAN_X: i32 = 14;
-const SORT_X: i32 = 16;
-const EXIT_X: i32 = 18;
-const FEED_X: i32 = 19;
-const CHUTE_X: i32 = 20;
-const PICK_X: i32 = 22;
-const SEAL_X: i32 = 23;
-const SPINE_X: i32 = 24;
-const PALLET_X: i32 = 25;
-const SHIP_X: i32 = 27;
-const GATE_X: i32 = 31;
+
+const SCAN_X: i32 = TRUNK_X + TRUNK_LANES + 4;
+const SORT_X: i32 = SCAN_X + 2;
+const EXIT_X: i32 = SCAN_X + 4;
+const FEED_X: i32 = SCAN_X + 5;
+const CHUTE_X: i32 = SCAN_X + 6;
+const PICK_X: i32 = SCAN_X + 8;
+const SEAL_X: i32 = SCAN_X + 9;
+const SPINE_X: i32 = SCAN_X + 10;
+const PALLET_X: i32 = SCAN_X + 11;
+const SHIP_X: i32 = SCAN_X + 13;
+const GATE_X: i32 = SCAN_X + 17;
 
 pub fn demo_map() -> Map {
     let islands_bottom = line_y(DEMO_SORTERS - 1) + CHUTE_ROWS;
@@ -72,13 +84,96 @@ fn dock_y(dock: usize) -> i32 {
     (line_y(lines[0]) + line_y(*lines.last().unwrap())) / 2
 }
 
+fn trunk_east() -> i32 {
+    TRUNK_X + TRUNK_LANES
+}
+
+fn lane_northbound(j: i32) -> bool {
+    j % 2 == 0
+}
+
 #[cfg(test)]
 pub fn sorter_for_dir(dir: u16) -> i32 {
-    (dir / DEMO_DIRS_PER_SORTER).min(DEMO_SORTERS as u16 - 1) as i32
+    (dir % DEMO_SORTERS as u16) as i32
 }
 
 fn build_intakes_and_fanout(map: &mut Map) {
-    for (dock, &lines) in DOCK_LINES.iter().enumerate() {
+    let y_lo = line_y(0);
+    let y_hi = line_y(DEMO_SORTERS - 1);
+    // U-turn rows sit outside the island peel rows so they don't collide.
+    let turn_lo = y_lo - 1;
+    let turn_hi = y_hi + 1;
+
+    // Dual one-way trunk body (straights), then overwrite real junctions.
+    for j in 0..TRUNK_LANES {
+        let x = TRUNK_X + j;
+        let rot = if lane_northbound(j) {
+            Rot(1)
+        } else {
+            Rot(3)
+        };
+        for y in turn_lo..=turn_hi {
+            force_place(map, x, y, TileKind::ConveyorStraight, rot, TileSize::M, 0);
+        }
+    }
+
+    // U-turns at band ends: merge → neighbor → split back onto the return lane.
+    for p in 0..5 {
+        let x_nb = TRUNK_X + 2 * p;
+        let x_sb = x_nb + 1;
+        force_place(
+            map,
+            x_nb,
+            turn_hi,
+            TileKind::ConveyorTeeMerge,
+            Rot(2),
+            TileSize::S,
+            0,
+        );
+        force_place(
+            map,
+            x_sb,
+            turn_hi,
+            TileKind::ConveyorTeeSplit,
+            Rot(2),
+            TileSize::S,
+            0,
+        );
+        force_place(
+            map,
+            x_sb,
+            turn_lo,
+            TileKind::ConveyorTeeMerge,
+            Rot(0),
+            TileSize::S,
+            0,
+        );
+        force_place(
+            map,
+            x_nb,
+            turn_lo,
+            TileKind::ConveyorTeeSplit,
+            Rot(0),
+            TileSize::S,
+            0,
+        );
+    }
+
+    // Island peel rows: divert so traffic can continue N/S or exit east.
+    for i in 0..DEMO_SORTERS {
+        let ly = line_y(i);
+        for j in 0..TRUNK_LANES {
+            force_divert(map, TRUNK_X + j, ly);
+        }
+        for x in trunk_east()..(SCAN_X - 2) {
+            ensure_conv(map, x, ly, Rot(0));
+        }
+        place(map, SCAN_X - 2, ly, TileKind::Singulator, Rot(0), TileSize::M, 0);
+        ensure_conv(map, SCAN_X - 1, ly, Rot(0));
+    }
+
+    // Docks: east into west trunk column, divert across the band at dock_y.
+    for (dock, _) in DOCK_LINES.iter().enumerate() {
         let y = dock_y(dock);
         place(map, 1, y, TileKind::DockIn, Rot(0), TileSize::L, 0);
         place(map, 3, y, TileKind::Depalletizer, Rot(0), TileSize::M, 0);
@@ -87,87 +182,182 @@ fn build_intakes_and_fanout(map: &mut Map) {
         for x in 6..TRUNK_X {
             place(map, x, y, TileKind::ConveyorStraight, Rot(0), TileSize::M, 0);
         }
-        force_tee(map, TRUNK_X, y);
-
-        for &li in lines {
-            let ly = line_y(li);
-            v_fill_belt(map, TRUNK_X, y, ly);
-            force_tee(map, TRUNK_X, ly); // peel east to island
-            for x in (TRUNK_X + 1)..(SCAN_X - 2) {
-                ensure_conv(map, x, ly, Rot(0));
-            }
-            place(map, SCAN_X - 2, ly, TileKind::Singulator, Rot(0), TileSize::M, 0);
-            ensure_conv(map, SCAN_X - 1, ly, Rot(0));
+        for j in 0..TRUNK_LANES {
+            force_divert(map, TRUNK_X + j, y);
         }
-    }
-
-    // Continuous multi-way trunk so any dock can reach any island (directed straights can't).
-    // Tees carry map captions ("Тройник"/"Tee"); straight belts stay sprite-only.
-    let y_lo = line_y(0);
-    let y_hi = line_y(DEMO_SORTERS - 1);
-    for y in y_lo..=y_hi {
-        force_tee(map, TRUNK_X, y);
     }
 }
 
 fn build_sorter_islands(map: &mut Map) {
     for i in 0..DEMO_SORTERS {
         let y = line_y(i);
-        // Approach belt into scanner.
         ensure_conv(map, SCAN_X - 1, y, Rot(0));
         place(map, SCAN_X, y, TileKind::Scanner, Rot(0), TileSize::M, 0);
-        // Exit tee: east → sorter, north → §2.6 recirculation loop.
-        force_tee(map, SCAN_X + 1, y);
+        force_divert(map, SCAN_X + 1, y); // east → sorter, north → recirc
         place(map, SORT_X, y, TileKind::Sorter, Rot(0), TileSize::L, 0);
         place(map, EXIT_X, y, TileKind::ConveyorStraight, Rot(0), TileSize::M, 0);
-        // Chute bank feed is still package belt (tees), not buffers.
-        force_tee(map, FEED_X, y);
+        force_divert(map, FEED_X, y);
 
         build_recirc_loop(map, y);
 
-        let dir0 = (i as u16) * DEMO_DIRS_PER_SORTER;
+        // Chute bank: southbound straights between rows; divert only at each chute.
         for r in 0..CHUTE_ROWS {
             let cy = y + r;
             if r > 0 {
-                force_tee(map, FEED_X, cy);
-                v_fill_belt(map, FEED_X, y, cy);
+                ensure_conv(map, FEED_X, cy, Rot(3)); // southbound feed
+                // Overwrite with divert at the branch cell.
+                force_divert(map, FEED_X, cy);
             }
-            let dir = dir0 + r as u16;
+            let dir = (i as u16) + (r as u16) * DEMO_SORTERS as u16;
             place(map, CHUTE_X, cy, TileKind::Sink, Rot(0), TileSize::M, dir);
-            // Pickup belt east of chute → KTYa path (conveyor, not storage).
             place(map, CHUTE_X + 1, cy, TileKind::ConveyorStraight, Rot(0), TileSize::M, 0);
-            force_tee(map, PICK_X, cy);
+            force_divert(map, PICK_X, cy); // merge pickup → south
         }
-        // Island pickup merge down, then east: Seal → spine → Palletizer → ship.
-        v_fill_belt(map, PICK_X, y, y + CHUTE_ROWS - 1);
-        force_tee(map, PICK_X, y);
-        ensure_conv(map, SEAL_X - 0, y, Rot(0)); // PICK+1 if adjacent
-        // PICK_X=22, SEAL_X=23 adjacent.
+        // Fill pickup column between chutes with southbound straights where empty.
+        for r in 1..CHUTE_ROWS {
+            let cy = y + r;
+            // divert already at cy; cells between divert rows: if CHUTE_ROWS contiguous
+            // every row has a divert — no interstitial. Keep as divert-only column.
+            let _ = cy;
+        }
+        force_divert(map, PICK_X, y);
+        ensure_conv(map, SEAL_X, y, Rot(0));
         place(map, SEAL_X, y, TileKind::Seal, Rot(0), TileSize::M, 0);
-        force_tee(map, SPINE_X, y);
+        force_divert(map, SPINE_X, y);
         place(map, PALLET_X, y, TileKind::Palletizer, Rot(0), TileSize::M, 0);
         ensure_conv(map, PALLET_X + 1, y, Rot(0));
     }
 }
 
-/// §2.6 recirculation U-loop south of the scan line (y−1).
-/// Corners are Tees (not ConveyorTurn): our turn art only does CCW corners, and a
-/// south→west→north return needs a CW corner — turns looked like a broken sprite pile.
+/// §2.6 recirculation U-loop south of the scan line.
+/// Prefer CCW turns; divert tee only where a CW corner is required.
 fn build_recirc_loop(map: &mut Map, y: i32) {
     let ly = y - 1;
-    force_place(map, SCAN_X + 1, ly, TileKind::ConveyorTee, Rot(0), TileSize::M, 0);
+    // East of scanner: divert (main E + loop S).
+    force_divert(map, SCAN_X + 1, ly);
+    // Westbound return under scanner.
     force_place(
         map,
         SCAN_X,
         ly,
         TileKind::ConveyorStraight,
-        Rot(2), // westbound
+        Rot(2),
         TileSize::M,
         0,
     );
-    force_place(map, SCAN_X - 1, ly, TileKind::ConveyorTee, Rot(0), TileSize::M, 0);
-    force_tee(map, SCAN_X - 1, y); // approach merge
-    force_tee(map, SCAN_X + 1, y); // exit peel
+    // Rejoin approach from south — divert on approach cell.
+    force_divert(map, SCAN_X - 1, ly);
+    force_divert(map, SCAN_X - 1, y);
+    force_divert(map, SCAN_X + 1, y);
+}
+
+fn build_post_sort_spine_and_ship(map: &mut Map, ship_y: i32) {
+    let y_lo = line_y(0);
+    // Northbound spine (y increases toward ship/gates); divert only at island rows + ship.
+    for y in y_lo..=ship_y {
+        if (0..DEMO_SORTERS).any(|i| line_y(i) == y) || y == ship_y {
+            force_divert(map, SPINE_X, y);
+        } else if map.get_at(CellPos::new(SPINE_X, y)).is_none() {
+            ensure_conv(map, SPINE_X, y, Rot(1));
+        }
+    }
+    place(map, SHIP_X, ship_y, TileKind::ShipBuffer, Rot(0), TileSize::L, 0);
+    for x in (SPINE_X + 1)..SHIP_X {
+        ensure_conv(map, x, ship_y, Rot(0));
+    }
+    for i in 0..DEMO_SORTERS {
+        let y = line_y(i);
+        if PALLET_X + 1 < SPINE_X {
+            for x in (PALLET_X + 1)..SPINE_X {
+                ensure_conv(map, x, y, Rot(0));
+            }
+        }
+    }
+}
+
+fn build_gate_yard(map: &mut Map, ship_y: i32) {
+    let feed_x = SHIP_X + 2;
+    force_divert(map, feed_x, ship_y);
+    ensure_conv(map, SHIP_X + 1, ship_y, Rot(0));
+    for g in 0..DEMO_GATES {
+        let gy = ship_y + g as i32 * 2;
+        force_divert(map, feed_x, gy);
+        // Northbound fill between ship and gate with straights (not tees).
+        v_fill_straight(map, feed_x, ship_y, gy, Rot(1));
+        place(map, feed_x + 1, gy, TileKind::ConveyorStraight, Rot(0), TileSize::M, 0);
+        place(map, GATE_X, gy, TileKind::DockOut, Rot(0), TileSize::L, g);
+    }
+}
+
+fn build_nonsort_to_ship(map: &mut Map, manual_y: i32, ship_y: i32) {
+    let y_hi = line_y(DEMO_SORTERS - 1);
+    let turn_hi = y_hi + 1;
+    // Pair-0 northbound column: divert at the top U-turn so flow can continue
+    // north to ManualSort (instead of only folding into the southbound return).
+    force_divert(map, TRUNK_X, turn_hi);
+    // Keep the SB half of the U-turn so other pairs still reverse; link from divert E.
+    force_place(
+        map,
+        TRUNK_X + 1,
+        turn_hi,
+        TileKind::ConveyorTeeSplit,
+        Rot(2),
+        TileSize::S,
+        0,
+    );
+    for y in (turn_hi + 1)..manual_y {
+        ensure_conv(map, TRUNK_X, y, Rot(1));
+    }
+    force_divert(map, TRUNK_X, manual_y);
+    for x in (TRUNK_X + 1)..SCAN_X {
+        ensure_conv(map, x, manual_y, Rot(0));
+    }
+    place(map, SCAN_X, manual_y, TileKind::ManualSort, Rot(0), TileSize::M, 0);
+    for x in (SCAN_X + 1)..SPINE_X {
+        ensure_conv(map, x, manual_y, Rot(0));
+    }
+    // Rollcage staging: east of ManualSort on its own cell, then south to ship.
+    let buf_x = SPINE_X;
+    force_buf(map, buf_x, manual_y);
+    // Ensure an explicit outbound south from the buffer toward ship.
+    if manual_y > ship_y + 1 {
+        ensure_conv(map, buf_x, manual_y - 1, Rot(3));
+    }
+    v_fill_straight(map, buf_x, manual_y, ship_y, Rot(3));
+    force_divert(map, buf_x, ship_y);
+}
+
+fn v_fill_straight(map: &mut Map, x: i32, y_from: i32, y_to: i32, rot: Rot) {
+    if y_from == y_to {
+        return;
+    }
+    let (lo, hi) = if y_to > y_from {
+        (y_from + 1, y_to - 1)
+    } else {
+        (y_to + 1, y_from - 1)
+    };
+    if lo > hi {
+        return;
+    }
+    for yy in lo..=hi {
+        if map.get_at(CellPos::new(x, yy)).is_none() {
+            ensure_conv(map, x, yy, rot);
+        }
+    }
+}
+
+fn ensure_conv(map: &mut Map, x: i32, y: i32, rot: Rot) {
+    if map.get_at(CellPos::new(x, y)).is_none() {
+        force_place(map, x, y, TileKind::ConveyorStraight, rot, TileSize::M, 0);
+    }
+}
+
+fn force_divert(map: &mut Map, x: i32, y: i32) {
+    force_place(map, x, y, TileKind::ConveyorTee, Rot(0), TileSize::M, 0);
+}
+
+fn force_buf(map: &mut Map, x: i32, y: i32) {
+    force_place(map, x, y, TileKind::Buffer, Rot(0), TileSize::M, 0);
 }
 
 fn force_place(
@@ -190,122 +380,6 @@ fn force_place(
         size,
         sink_dir,
     });
-}
-
-fn build_post_sort_spine_and_ship(map: &mut Map, ship_y: i32) {
-    let y_lo = line_y(0);
-    for y in y_lo..=ship_y {
-        force_tee(map, SPINE_X, y);
-    }
-    place(map, SHIP_X, ship_y, TileKind::ShipBuffer, Rot(0), TileSize::L, 0);
-    for x in (SPINE_X + 1)..SHIP_X {
-        ensure_conv(map, x, ship_y, Rot(0));
-    }
-    for i in 0..DEMO_SORTERS {
-        let y = line_y(i);
-        if PALLET_X + 1 < SPINE_X {
-            for x in (PALLET_X + 1)..SPINE_X {
-                ensure_conv(map, x, y, Rot(0));
-            }
-        }
-    }
-}
-
-fn build_gate_yard(map: &mut Map, ship_y: i32) {
-    let feed_x = SHIP_X + 2;
-    force_tee(map, feed_x, ship_y);
-    ensure_conv(map, SHIP_X + 1, ship_y, Rot(0)); // between L ship and feed if needed
-    for g in 0..DEMO_GATES {
-        let gy = ship_y + g as i32 * 2;
-        force_tee(map, feed_x, gy);
-        v_fill_belt(map, feed_x, ship_y, gy);
-        place(map, feed_x + 1, gy, TileKind::ConveyorStraight, Rot(0), TileSize::M, 0);
-        place(map, GATE_X, gy, TileKind::DockOut, Rot(0), TileSize::L, g);
-    }
-}
-
-/// Nonsort → conveyor to ManualSort → rollcage staging buffer → ShipBuffer.
-fn build_nonsort_to_ship(map: &mut Map, manual_y: i32, ship_y: i32) {
-    let feed = dock_y(3);
-    force_tee(map, TRUNK_X, manual_y);
-    v_fill_belt(map, TRUNK_X, feed, manual_y);
-    for x in (TRUNK_X + 1)..SCAN_X {
-        ensure_conv(map, x, manual_y, Rot(0));
-    }
-    place(map, SCAN_X, manual_y, TileKind::ManualSort, Rot(0), TileSize::M, 0);
-    for x in (SCAN_X + 1)..SPINE_X {
-        ensure_conv(map, x, manual_y, Rot(0));
-    }
-    force_buf(map, SPINE_X, manual_y); // rollcage staging (§3б.2)
-    v_fill_belt(map, SPINE_X, manual_y, ship_y);
-}
-
-fn v_fill_belt(map: &mut Map, x: i32, y_from: i32, y_to: i32) {
-    if y_from == y_to {
-        return;
-    }
-    let (lo, hi, rot) = if y_to > y_from {
-        (y_from + 1, y_to - 1, Rot(1)) // northbound
-    } else {
-        (y_to + 1, y_from - 1, Rot(3)) // southbound
-    };
-    if lo > hi {
-        return;
-    }
-    for yy in lo..=hi {
-        if map.get_at(CellPos::new(x, yy)).is_none() {
-            // Merge columns need multi-way ports (tee), labeled on the map as junctions.
-            if x == TRUNK_X || x == FEED_X || x == PICK_X || x == SPINE_X || x == SHIP_X + 2 {
-                force_tee(map, x, yy);
-            } else {
-                ensure_conv(map, x, yy, rot);
-            }
-        }
-    }
-}
-
-fn ensure_conv(map: &mut Map, x: i32, y: i32, rot: Rot) {
-    if map.get_at(CellPos::new(x, y)).is_none() {
-        force_place(map, x, y, TileKind::ConveyorStraight, rot, TileSize::M, 0);
-    }
-}
-
-fn force_tee(map: &mut Map, x: i32, y: i32) {
-    force_kind(map, x, y, TileKind::ConveyorTee);
-}
-
-fn force_buf(map: &mut Map, x: i32, y: i32) {
-    force_kind(map, x, y, TileKind::Buffer);
-}
-
-fn force_kind(map: &mut Map, x: i32, y: i32, kind: TileKind) {
-    let pos = CellPos::new(x, y);
-    if let Some(id) = map.node_at(pos) {
-        let existing = map.get(id).map(|t| t.kind);
-        if existing == Some(kind) {
-            return;
-        }
-        if matches!(
-            existing,
-            Some(
-                TileKind::Sorter
-                    | TileKind::Sink
-                    | TileKind::DockIn
-                    | TileKind::DockOut
-                    | TileKind::ShipBuffer
-                    | TileKind::Scanner
-                    | TileKind::ManualSort
-                    | TileKind::Source
-                    | TileKind::Depalletizer
-                    | TileKind::Singulator
-                    | TileKind::Seal
-                    | TileKind::Palletizer
-            )
-        ) {
-            return;
-        }
-    }
-    force_place(map, x, y, kind, Rot(0), TileSize::M, 0);
 }
 
 fn place(map: &mut Map, x: i32, y: i32, kind: TileKind, rot: Rot, size: TileSize, sink_dir: u16) {

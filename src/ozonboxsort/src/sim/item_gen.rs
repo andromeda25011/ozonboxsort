@@ -2,6 +2,7 @@
 //! Probabilities follow `doc/specification.md` §0 and §2.4–2.5.
 
 use super::params::{ShapeMix, SimParams};
+use libobj::TovarShape;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 
@@ -51,6 +52,18 @@ impl ShapeKind {
             ShapeKind::Round => (1.0, 2.0, 1.0),
             ShapeKind::IrregularFilm => (1.5, 1.0, 2.0),
             ShapeKind::Rod => (3.0, 2.5, 2.0),
+        }
+    }
+
+    /// Closest [`TovarShape`] for object-trace / libobj calls.
+    pub fn to_tovar_shape(self) -> TovarShape {
+        match self {
+            ShapeKind::Korobka => TovarShape::Korobka,
+            ShapeKind::Konvert => TovarShape::Konvert,
+            ShapeKind::Cylinder => TovarShape::Cylinder,
+            ShapeKind::SoftPack | ShapeKind::IrregularFilm => TovarShape::Bundle,
+            ShapeKind::Rod => TovarShape::Tubus,
+            ShapeKind::Round => TovarShape::CanPack,
         }
     }
 }

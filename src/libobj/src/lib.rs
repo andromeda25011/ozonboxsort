@@ -70,6 +70,7 @@ pub mod preview;
 pub mod rng;
 pub mod table;
 pub mod tovar;
+pub mod trace;
 pub mod tubus;
 
 pub use bundle::BundleTovar;
@@ -96,4 +97,5 @@ pub use tovar::{
     MANIPULATE_DAMAGE_CHANCE, MANIPULATE_DAMAGE_MAX, MANIPULATE_DAMAGE_MIN, RESTITUTION,
     SCAN_UP_MIN_COS,
 };
+pub use trace::{operation_trace_enabled, set_operation_trace};
 pub use tubus::TubusTovar;

@@ -1,7 +1,7 @@
 (
     spawn_rate: 1.0,
     num_directions: 400,
-    dir_pareto: 1.16,
+    dir_pareto: 0.65,
     shape_mix: (
         korobka: 0.5,
         soft_pack: 0.2,

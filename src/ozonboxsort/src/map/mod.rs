@@ -51,8 +51,12 @@ pub enum TileKind {
     Wall,
     ConveyorStraight,
     ConveyorTurn,
-    /// Belt T-junction / merge (singulated flow — not a storage buffer).
+    /// Through-divert junction: continue N/S and peel/merge E/W (no dedicated art yet).
     ConveyorTee,
+    /// T-merge: N+S in → W out at Rot(0). Art: `conveyor-s-2-0-*`.
+    ConveyorTeeMerge,
+    /// T-split: W in → N+S out at Rot(0). Art: `conveyor-s-2-1-*`.
+    ConveyorTeeSplit,
     /// Inbound truck bay (приемка).
     DockIn,
     /// Depalletizer / unwrap station.
@@ -80,6 +84,8 @@ pub enum TileKind {
 pub const PALETTE: &[(TileKind, TileSize, &str)] = &[
     (TileKind::ConveyorStraight, TileSize::M, "Conv M"),
     (TileKind::ConveyorTurn, TileSize::M, "Turn"),
+    (TileKind::ConveyorTeeSplit, TileSize::S, "T-split"),
+    (TileKind::ConveyorTeeMerge, TileSize::S, "T-merge"),
     (TileKind::ConveyorTee, TileSize::M, "Tee"),
     (TileKind::ConveyorStraight, TileSize::L, "Conv L"),
     (TileKind::DockIn, TileSize::L, "Dock IN"),
@@ -106,6 +112,8 @@ impl TileKind {
             TileKind::ConveyorStraight => "Conv",
             TileKind::ConveyorTurn => "Turn",
             TileKind::ConveyorTee => "Tee",
+            TileKind::ConveyorTeeMerge => "T-merge",
+            TileKind::ConveyorTeeSplit => "T-split",
             TileKind::DockIn => "DockIN",
             TileKind::Depalletizer => "Depal",
             TileKind::Singulator => "Singul",
@@ -160,7 +168,11 @@ impl TileKind {
     pub fn is_conveyor(self) -> bool {
         matches!(
             self,
-            TileKind::ConveyorStraight | TileKind::ConveyorTurn | TileKind::ConveyorTee
+            TileKind::ConveyorStraight
+                | TileKind::ConveyorTurn
+                | TileKind::ConveyorTee
+                | TileKind::ConveyorTeeMerge
+                | TileKind::ConveyorTeeSplit
         )
     }
 
@@ -177,6 +189,7 @@ impl TileKind {
             TileKind::Sorter | TileKind::DockIn | TileKind::DockOut | TileKind::ShipBuffer => {
                 TileSize::L
             }
+            TileKind::ConveyorTeeMerge | TileKind::ConveyorTeeSplit => TileSize::S,
             _ => TileSize::M,
         }
     }
@@ -197,7 +210,11 @@ impl TileKind {
             TileKind::ManualSort => 4,
             TileKind::DockIn => 2,
             TileKind::DockOut => 80,
-            TileKind::ConveyorStraight | TileKind::ConveyorTurn | TileKind::ConveyorTee => 3,
+            TileKind::ConveyorStraight
+            | TileKind::ConveyorTurn
+            | TileKind::ConveyorTee
+            | TileKind::ConveyorTeeMerge
+            | TileKind::ConveyorTeeSplit => 3,
             _ => 0,
         }
     }
@@ -218,7 +235,9 @@ impl TileKind {
             TileKind::DockOut => 0.1,
             TileKind::ConveyorStraight
             | TileKind::ConveyorTurn
-            | TileKind::ConveyorTee => 0.0,
+            | TileKind::ConveyorTee
+            | TileKind::ConveyorTeeMerge
+            | TileKind::ConveyorTeeSplit => 0.0,
             _ => 0.0,
         }
     }
@@ -301,12 +320,25 @@ impl Tile {
     }
 
     /// Occupancy cap. L belts/buffers are takeaway/mainline (denser than singulated M).
+    /// S is singulated parcel belt (§sprite / ROAD_TO_100K §4.1) — one slot, not M's 3.
     pub fn capacity(&self) -> u32 {
         match (self.kind, self.size) {
             (
-                TileKind::ConveyorStraight | TileKind::ConveyorTurn | TileKind::ConveyorTee,
+                TileKind::ConveyorStraight
+                | TileKind::ConveyorTurn
+                | TileKind::ConveyorTee
+                | TileKind::ConveyorTeeMerge
+                | TileKind::ConveyorTeeSplit,
                 TileSize::L,
             ) => 8,
+            (
+                TileKind::ConveyorStraight
+                | TileKind::ConveyorTurn
+                | TileKind::ConveyorTee
+                | TileKind::ConveyorTeeMerge
+                | TileKind::ConveyorTeeSplit,
+                TileSize::S,
+            ) => 1,
             (TileKind::Buffer, TileSize::L) => 20,
             (TileKind::ShipBuffer, _) => 300,
             (TileKind::Palletizer, TileSize::L) => 20,
