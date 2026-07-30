@@ -21,7 +21,7 @@
 
 use bevy::prelude::*;
 
-use crate::composite::{barcode_sticker_parts, cap_barcode_placement, CompositeBody, Primitive};
+use crate::composite::{spawn_composite_visual, cap_barcode_placement, CompositeBody, Primitive};
 use crate::rng;
 use crate::tovar::{Barcode, Face, RigidBody, Tovar};
 
@@ -72,6 +72,16 @@ impl CanPackTovar {
     }
 
     /// Создаёт сущность с визуальным представлением из примитивов Bevy.
+    /// Материал корпуса товара.
+    fn material() -> StandardMaterial {
+        StandardMaterial {
+            base_color: Color::srgb(0.72, 0.74, 0.76), // алюминий под плёнкой
+            perceptual_roughness: 0.45,
+            metallic: 0.6,
+            ..default()
+        }
+    }
+
     pub fn spawn(
         self,
         commands: &mut Commands,
@@ -79,30 +89,12 @@ impl CanPackTovar {
         materials: &mut Assets<StandardMaterial>,
         transform: Transform,
     ) -> Entity {
-        let material = materials.add(StandardMaterial {
-            base_color: Color::srgb(0.72, 0.74, 0.76), // алюминий под плёнкой
-            perceptual_roughness: 0.45,
-            metallic: 0.6,
-            ..default()
-        });
-
-        let parts = self.shape.visual_parts(meshes, &material);
-        // Торец — плоская грань: тангенс вдоль её первого ребра.
-        let face = &self.shape.faces()[self.barcode.face_index];
-        let tangent = (face.vertices[1] - face.vertices[0]).normalize();
-        let sticker_parts = barcode_sticker_parts(meshes, materials, &self.barcode, tangent);
-
         let root = commands
-            .spawn((self, transform, Visibility::default()))
+            .spawn((transform, Visibility::default()))
             .id();
-        commands.entity(root).with_children(|parent| {
-            for part in parts {
-                parent.spawn(part);
-            }
-            for part in sticker_parts {
-                parent.spawn(part);
-            }
-        });
+        self.spawn_visual(root, commands, meshes, materials);
+        commands.entity(root).insert(self);
+
         root
     }
 }
@@ -163,12 +155,38 @@ impl Tovar for CanPackTovar {
         self.shape.support_points(dir)
     }
 
+    fn support_points_unfiltered(&self, dir: Vec3) -> Vec<Vec3> {
+        self.shape.support_points_unfiltered(dir)
+    }
+
     fn body(&self) -> &RigidBody {
         &self.body
     }
 
     fn body_mut(&mut self) -> &mut RigidBody {
         &mut self.body
+    }
+
+    fn name(&self) -> &'static str {
+        "Упаковка банок"
+    }
+
+    fn spawn_visual(
+        &self,
+        root: Entity,
+        commands: &mut Commands,
+        meshes: &mut Assets<Mesh>,
+        materials: &mut Assets<StandardMaterial>,
+    ) {
+        spawn_composite_visual(
+            &self.shape,
+            &self.barcode,
+            Self::material(),
+            root,
+            commands,
+            meshes,
+            materials,
+        );
     }
 }
 
@@ -217,6 +235,90 @@ mod tests {
         let spread = depths.iter().cloned().fold(f32::MIN, f32::max)
             - depths.iter().cloned().fold(f32::MAX, f32::min);
         assert!(spread < 1e-4, "{depths:?}");
+    }
+
+    /// Регрессия: накренённая упаковка должна встать ровно на все шесть
+    /// банок и замереть.
+    ///
+    /// Опора — 24 точки ободов. Линейное выталкивание поднимало на пол
+    /// только самую глубокую точку и оставляло упаковку наклонённой, а
+    /// `support_points` отфильтровывает точки по глубине относительно
+    /// ТЕКУЩЕГО наклона — в манифолд попадали банки одного края, и
+    /// противоположный повисал в воздухе, получая паразитный момент от
+    /// импульсов.
+    ///
+    /// Выравнивание по такому обрезанному манифолду проблему не решало, а
+    /// усугубляло: плоскость подмножества — не плоскость опоры, доворот
+    /// уводил тело к случайной наклонной плоскости, на следующем кадре
+    /// подмножество менялось, и упаковка гонялась за собственным
+    /// манифолдом (в демо это выглядело как отъезжающая лампа). Поэтому
+    /// выравнивание идёт по полной геометрии опоры
+    /// (`support_points_unfiltered`), которая от наклона не зависит.
+    #[test]
+    fn upright_pack_does_not_jitter() {
+        use crate::tovar::{resolve_floor_collision, GRAVITY};
+        rng::reseed(78);
+        let mut pack = sample();
+        // Наклон заметный, а не микроскопический: именно так упаковка и
+        // ведёт себя в демо после поворота — накренившись, она опирается
+        // на банки одного края, те забирают весь манифолд, а
+        // противоположный край повисает и начинает прыгать.
+        let mut transform = Transform::from_xyz(0.0, 0.2, 0.0)
+            .with_rotation(Quat::from_rotation_x(0.05) * Quat::from_rotation_z(0.04));
+
+        let dt = 1.0 / 60.0;
+        for _ in 0..120 {
+            pack.body_mut().linear_velocity += Vec3::NEG_Y * GRAVITY * dt;
+            let body = pack.body();
+            if body.angular_velocity.length_squared() > 1e-10 {
+                transform.rotation = (Quat::from_scaled_axis(body.angular_velocity * dt)
+                    * transform.rotation)
+                    .normalize();
+            }
+            transform.translation += body.linear_velocity * dt;
+            resolve_floor_collision(&mut transform, &mut pack, dt);
+        }
+
+        let mut max_tilt_speed = 0.0f32;
+        for _ in 0..180 {
+            pack.body_mut().linear_velocity += Vec3::NEG_Y * GRAVITY * dt;
+            let body = pack.body();
+            if body.angular_velocity.length_squared() > 1e-10 {
+                transform.rotation = (Quat::from_scaled_axis(body.angular_velocity * dt)
+                    * transform.rotation)
+                    .normalize();
+            }
+            transform.translation += body.linear_velocity * dt;
+            resolve_floor_collision(&mut transform, &mut pack, dt);
+
+            let w = pack.body().angular_velocity;
+            let tilt = w - w.dot(Vec3::Y) * Vec3::Y;
+            max_tilt_speed = max_tilt_speed.max(tilt.length());
+        }
+
+        assert!(
+            max_tilt_speed < 0.05,
+            "упаковка дрожит: угловая скорость крена {max_tilt_speed} рад/с"
+        );
+        let axis = transform.rotation * Vec3::Y;
+        assert!(axis.dot(Vec3::Y) > 0.99, "упаковка завалилась: {axis:?}");
+
+        // Главное свойство: после оседания упаковка стоит РОВНО — все 24
+        // точки ободов лежат на полу, а не часть на полу и часть в
+        // воздухе. Именно разброс по высоте и заставлял её прыгать: самая
+        // глубокая часть забирала весь манифолд себе, остальные висели.
+        let local_down = transform.rotation.inverse() * Vec3::NEG_Y;
+        let heights: Vec<f32> = pack
+            .support_points(local_down)
+            .iter()
+            .map(|&p| transform.transform_point(p).y)
+            .collect();
+        let spread = heights.iter().copied().fold(f32::MIN, f32::max)
+            - heights.iter().copied().fold(f32::MAX, f32::min);
+        assert!(
+            spread < 1e-3,
+            "упаковка стоит криво, опоры на разной высоте: разброс {spread}, {heights:?}"
+        );
     }
 
     #[test]

@@ -46,6 +46,22 @@ pub enum Primitive {
     },
 }
 
+/// Знак `x`, но на нуле — ноль (в отличие от [`f32::signum`], который на
+/// `0.0` возвращает `1.0`).
+///
+/// Нужен опорным функциям: у цилиндра при строго горизонтальном `dir`
+/// (`dir.y == 0` — тело лежит ровно на боку) `signum` дал бы `+1` и увёл
+/// бы опорную точку на верхний торец вместо середины образующей. Это
+/// завышает глубину проникновения в пол и даёт неверное плечо `r` в
+/// импульсной формуле удара.
+pub(crate) fn sign_or_zero(x: f32) -> f32 {
+    if x == 0.0 {
+        0.0
+    } else {
+        x.signum()
+    }
+}
+
 impl Primitive {
     pub fn volume(&self) -> f32 {
         match self {
@@ -105,9 +121,9 @@ impl Primitive {
             Primitive::Cuboid { center, half } => {
                 *center
                     + Vec3::new(
-                        half.x * dir.x.signum(),
-                        half.y * dir.y.signum(),
-                        half.z * dir.z.signum(),
+                        half.x * sign_or_zero(dir.x),
+                        half.y * sign_or_zero(dir.y),
+                        half.z * sign_or_zero(dir.z),
                     )
             }
             Primitive::Cylinder {
@@ -116,7 +132,7 @@ impl Primitive {
                 height,
             } => {
                 let radial = Vec3::new(dir.x, 0.0, dir.z).normalize_or_zero() * *radius;
-                *center + radial + Vec3::Y * (height / 2.0 * dir.y.signum())
+                *center + radial + Vec3::Y * (height / 2.0 * sign_or_zero(dir.y))
             }
         }
     }
@@ -137,11 +153,12 @@ impl Primitive {
     ///   центральной точки не давал бы ни проверки опрокидывания, ни
     ///   клэмпа покоя (обоим нужно ≥2 точек) — вертикально стоящая
     ///   гантель мелко дрожала бы от невязки импульсов;
-    /// - иначе цилиндр — одна аналитическая точка на ободе
-    ///   ([`Self::support`]): лёжа на боку, он касается пола линией по
-    ///   образующей, для которой одной точки достаточно (вращение вокруг
-    ///   этой линии не выводит тело из контакта — это каток, а не что-то,
-    ///   что должно «лежать плашмя» несколькими точками сразу).
+    /// - иначе цилиндр лежит на боку и касается пола линией по образующей
+    ///   — манифолд линии — её два конца. Кататься вокруг образующей это
+    ///   не мешает (оба конца на ней и лежат), но качание вдоль оси
+    ///   цилиндра точки на концах удерживают; одна точка посередине
+    ///   (как было раньше) не удерживала — у лежащей упаковки банок
+    ///   торцевые края качались вверх-вниз, не находя опоры.
     pub fn support_points(&self, dir: Vec3) -> Vec<Vec3> {
         match self {
             Primitive::Cuboid { center, half } => {
@@ -182,8 +199,20 @@ impl Primitive {
                 height,
             } => {
                 if dir.y.abs() < FLAT_REST_MIN_COS {
-                    // На боку/ребре обода — точечный (линейный) контакт.
-                    return vec![self.support(dir)];
+                    // На боку цилиндр касается пола ЛИНИЕЙ по образующей —
+                    // манифолд этой линии — её два конца, а не одна точка
+                    // посередине. С одной серединной точкой качание тела
+                    // вдоль оси цилиндра ничем не удерживалось: у лежащей
+                    // упаковки банок торцевые края ходили вверх-вниз,
+                    // «не касаясь пола», потому что точек контакта на
+                    // концах образующих в манифолде просто не было. Вдвойне
+                    // плохо, что серединная точка ещё и скачет: стоит телу
+                    // чуть качнуться (у dir появляется y-компонента), как
+                    // support() перебрасывает опору на край торца — разрыв
+                    // опорной точки раскачивал тело вместо гашения.
+                    let radial = Vec3::new(dir.x, 0.0, dir.z).normalize_or_zero() * *radius;
+                    let hy = Vec3::Y * (height / 2.0);
+                    return vec![*center + radial - hy, *center + radial + hy];
                 }
                 // Стоит на торце: манифолд — 4 точки обода этого торца.
                 let cap = *center + Vec3::Y * (height / 2.0 * dir.y.signum());
@@ -379,11 +408,7 @@ impl CompositeBody {
     /// (ножки то утопали в пол, то их выталкивало обратно), либо
     /// переворачивалось от случайно накопленной угловой скорости.
     pub fn support_points(&self, dir: Vec3) -> Vec<Vec3> {
-        let candidates: Vec<Vec3> = self
-            .primitives
-            .iter()
-            .flat_map(|(p, _)| p.support_points(dir))
-            .collect();
+        let candidates = self.support_points_unfiltered(dir);
         let deepest = candidates
             .iter()
             .copied()
@@ -392,6 +417,26 @@ impl CompositeBody {
         candidates
             .into_iter()
             .filter(|v| deepest - v.dot(dir) <= COMPOSITE_CONTACT_DEPTH_EPSILON)
+            .collect()
+    }
+
+    /// Эталонный манифолд составного тела: опорные точки ВСЕХ примитивов
+    /// в направлении `dir`, без отбора по глубине, который делает
+    /// [`Self::support_points`].
+    ///
+    /// Единый источник опорных точек для разрешения контакта (см.
+    /// [`crate::tovar::Tovar::support_points_unfiltered`]): выравнивание
+    /// позы выбирает из него опорную подгруппу проекцией на нормаль
+    /// опорной грани (у стоящей лампы останутся 4 угла основания, стойка
+    /// и плафон отсеются как лежащие выше вдоль этой нормали), а
+    /// импульсное разрешение — по фактической высоте над полом (у лампы
+    /// на боку это даст опору и на основание, и на плафон сразу).
+    /// Отбор по глубине здесь недопустим: глубина меряется вдоль текущего
+    /// наклона, и состав набора «дребезжал» бы от кадра к кадру.
+    pub fn support_points_unfiltered(&self, dir: Vec3) -> Vec<Vec3> {
+        self.primitives
+            .iter()
+            .flat_map(|(p, _)| p.support_points(dir))
             .collect()
     }
 
@@ -488,6 +533,53 @@ pub(crate) type StickerPart = (
     NotShadowCaster,
     NotShadowReceiver,
 );
+
+/// Направление первой стороны наклейки для составного тела.
+///
+/// У наклейки на изогнутом боку (кастрюля, тубус) тангенс берётся по
+/// окружности — `Y × нормаль`, а не по хорде грани-сегмента: по хорде
+/// наклейка вышла бы скошенной на половину угла сегмента. На плоской грани
+/// (торец, стенка) тангенс — направление первого ребра грани, ровно то же,
+/// по которому считалось размещение.
+pub(crate) fn sticker_tangent(shape: &CompositeBody, barcode: &Barcode) -> Vec3 {
+    let face = &shape.faces()[barcode.face_index];
+    if face.curved_approximation {
+        Vec3::Y.cross(barcode.normal).normalize()
+    } else {
+        (face.vertices[1] - face.vertices[0]).normalize()
+    }
+}
+
+/// Порождает дочерними сущностями `root` полное визуальное представление
+/// составного тела: корпус из примитивов в материале `material` и наклейку
+/// штрих-кода.
+///
+/// Общая реализация [`crate::tovar::Tovar::spawn_visual`] для всех составных товаров —
+/// они отличаются только материалом корпуса, а геометрия и наклейка у всех
+/// строятся одинаково.
+pub(crate) fn spawn_composite_visual(
+    shape: &CompositeBody,
+    barcode: &Barcode,
+    material: StandardMaterial,
+    root: Entity,
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+) {
+    let material = materials.add(material);
+    let parts = shape.visual_parts(meshes, &material);
+    let tangent = sticker_tangent(shape, barcode);
+    let sticker_parts = barcode_sticker_parts(meshes, materials, barcode, tangent);
+
+    commands.entity(root).with_children(|parent| {
+        for part in parts {
+            parent.spawn(part);
+        }
+        for part in sticker_parts {
+            parent.spawn(part);
+        }
+    });
+}
 
 /// Детали визуализации штрих-кода: белая подложка и чёрные полосы.
 /// `tangent` — направление первой стороны наклейки (перпендикуляр к её
@@ -634,6 +726,37 @@ mod tests {
         let s = shape.support(Vec3::new(1.0, 0.0, 1.0).normalize());
         assert!((Vec2::new(s.x, s.z).length() - 0.5).abs() < 1e-5);
         assert!((shape.support(Vec3::Y).y - 0.5).abs() < 1e-5);
+    }
+
+    /// Регрессия: при строго горизонтальном `dir` (`dir.y == 0` — тело
+    /// лежит ровно на боку) опорная точка цилиндра-примитива бралась через
+    /// `f32::signum`, который на нуле даёт `+1.0`, и уезжала на верхний
+    /// торец вместо середины образующей. У тубуса и гантели именно этим
+    /// местом считается контакт с полом при укладке на бок.
+    #[test]
+    fn support_on_exactly_horizontal_dir_stays_on_generatrix() {
+        let cyl = Primitive::Cylinder {
+            center: Vec3::ZERO,
+            radius: 0.5,
+            height: 2.0,
+        };
+        for dir in [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z] {
+            let s = cyl.support(dir);
+            assert!(s.y.abs() < 1e-6, "опора при {dir:?} уехала на торец: {s:?}");
+            assert!((Vec2::new(s.x, s.z).length() - 0.5).abs() < 1e-5, "{s:?}");
+        }
+        // Осмысленный знак по-прежнему учитывается.
+        assert!((cyl.support(Vec3::Y).y - 1.0).abs() < 1e-6);
+        assert!((cyl.support(Vec3::NEG_Y).y + 1.0).abs() < 1e-6);
+
+        // У кубоида нулевая компонента направления больше не смещает
+        // опору в произвольный угол — она остаётся в центре грани.
+        let cub = Primitive::Cuboid {
+            center: Vec3::ZERO,
+            half: Vec3::splat(0.5),
+        };
+        let s = cub.support(Vec3::X);
+        assert!((s - Vec3::new(0.5, 0.0, 0.0)).length() < 1e-6, "{s:?}");
     }
 
     #[test]

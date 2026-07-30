@@ -9,12 +9,12 @@
 
 use std::f32::consts::TAU;
 
-use bevy::light::{NotShadowCaster, NotShadowReceiver};
-use bevy::math::primitives::{Cylinder, Rectangle as RectPrimitive};
+use bevy::math::primitives::Cylinder;
 use bevy::prelude::*;
 
+use crate::composite::{barcode_sticker_parts, sign_or_zero};
 use crate::rng;
-use crate::tovar::{Barcode, Face, RigidBody, Tovar};
+use crate::tovar::{Barcode, Face, RigidBody, Tovar, FLAT_REST_MIN_COS};
 
 /// Число сегментов аппроксимации боковой поверхности.
 pub const SEGMENTS: usize = 24;
@@ -110,42 +110,41 @@ impl CylinderTovar {
         materials: &mut Assets<StandardMaterial>,
         transform: Transform,
     ) -> Entity {
+        let root = commands
+            .spawn((transform, Visibility::default()))
+            .id();
+        self.spawn_visual(root, commands, meshes, materials);
+        commands.entity(root).insert(self);
+        root
+    }
+
+    /// Рисует корпус и наклейку дочерними сущностями `root`.
+    fn spawn_parts(
+        &self,
+        root: Entity,
+        commands: &mut Commands,
+        meshes: &mut Assets<Mesh>,
+        materials: &mut Assets<StandardMaterial>,
+    ) {
         let body_material = materials.add(StandardMaterial {
             base_color: Color::srgb(0.55, 0.57, 0.62), // жестяная банка
             perceptual_roughness: 0.4,
             metallic: 0.6,
             ..default()
         });
-        let label_material = materials.add(StandardMaterial {
-            base_color: Color::srgb(0.95, 0.95, 0.92),
-            perceptual_roughness: 0.6,
-            ..default()
-        });
-        let stripe_material = materials.add(StandardMaterial {
-            base_color: Color::srgb(0.05, 0.05, 0.05),
-            perceptual_roughness: 0.6,
-            ..default()
-        });
-
-        let barcode = self.barcode.clone();
-        let radius = self.radius;
-        let height = self.height;
 
         // Оси наклейки: на боку тангенс — по окружности, на торце — любой
         // перпендикуляр к нормали.
-        let normal = barcode.normal;
+        let normal = self.barcode.normal;
         let tangent = if normal.y.abs() < 0.9 {
             Vec3::Y.cross(normal).normalize()
         } else {
             normal.any_orthonormal_vector()
         };
-        let bitangent = normal.cross(tangent);
-        let label_rotation = Quat::from_mat3(&Mat3::from_cols(tangent, bitangent, normal));
-        let label_pos = barcode.local_position + normal * 0.002;
+        let sticker_parts = barcode_sticker_parts(meshes, materials, &self.barcode, tangent);
 
-        let root = commands
-            .spawn((self, transform, Visibility::default()))
-            .id();
+        let radius = self.radius;
+        let height = self.height;
 
         commands.entity(root).with_children(|parent| {
             parent.spawn((
@@ -153,40 +152,10 @@ impl CylinderTovar {
                 MeshMaterial3d(body_material),
             ));
 
-            // Штрих-код: белая подложка + чёрные полосы, с небольшим
-            // отступом от поверхности по нормали против z-fighting.
-            // NotShadowCaster/NotShadowReceiver — иначе тонкая накладка
-            // отбрасывает на корпус собственную тень (паразитная полоса
-            // на месте кода) и принимает чужую (код гаснет в тени корпуса).
-            parent.spawn((
-                Mesh3d(meshes.add(RectPrimitive::new(barcode.size.x, barcode.size.y))),
-                MeshMaterial3d(label_material),
-                Transform::from_translation(label_pos).with_rotation(label_rotation),
-                NotShadowCaster,
-                NotShadowReceiver,
-            ));
-
-            let widths = barcode.bar_widths();
-            let stripes = widths.len();
-            let stripe_w = barcode.size.x * 0.6 / stripes as f32;
-            for (i, frac) in widths.into_iter().enumerate() {
-                let t = (i as f32 + 0.5) / stripes as f32 - 0.5;
-                let w = stripe_w * frac;
-                parent.spawn((
-                    Mesh3d(meshes.add(RectPrimitive::new(w, barcode.size.y * 0.75))),
-                    MeshMaterial3d(stripe_material.clone()),
-                    Transform::from_translation(
-                        label_pos
-                            + label_rotation * Vec3::new(t * barcode.size.x * 0.85, 0.0, 0.002),
-                    )
-                    .with_rotation(label_rotation),
-                    NotShadowCaster,
-                    NotShadowReceiver,
-                ));
+            for part in sticker_parts {
+                parent.spawn(part);
             }
         });
-
-        root
     }
 }
 
@@ -266,7 +235,28 @@ impl Tovar for CylinderTovar {
     /// бока (а не по вершинам сегментной аппроксимации).
     fn support(&self, dir: Vec3) -> Vec3 {
         let radial = Vec3::new(dir.x, 0.0, dir.z).normalize_or_zero() * self.radius;
-        radial + Vec3::Y * (self.height / 2.0 * dir.y.signum())
+        radial + Vec3::Y * (self.height / 2.0 * sign_or_zero(dir.y))
+    }
+
+    /// Эталонный манифолд цилиндра — аналитически, как у
+    /// цилиндра-примитива составных тел (`Primitive::support_points`):
+    /// на торце — 4 точки обода опорного торца (настоящий радиус, а не
+    /// вписанный квадрат граней), на боку — два конца контактной
+    /// образующей (одна серединная точка не удерживала бы качание вдоль
+    /// оси и скакала бы на край торца при малейшем наклоне).
+    fn support_points_unfiltered(&self, dir: Vec3) -> Vec<Vec3> {
+        let hy = Vec3::Y * (self.height / 2.0);
+        if dir.y.abs() < FLAT_REST_MIN_COS {
+            let radial = Vec3::new(dir.x, 0.0, dir.z).normalize_or_zero() * self.radius;
+            return vec![radial - hy, radial + hy];
+        }
+        let cap = hy * dir.y.signum();
+        vec![
+            cap + Vec3::X * self.radius,
+            cap - Vec3::X * self.radius,
+            cap + Vec3::Z * self.radius,
+            cap - Vec3::Z * self.radius,
+        ]
     }
 
     /// Сплошной цилиндр: I_y = m·r²/2, I_x = I_z = m·(3r² + h²)/12;
@@ -287,6 +277,20 @@ impl Tovar for CylinderTovar {
 
     fn body_mut(&mut self) -> &mut RigidBody {
         &mut self.body
+    }
+
+    fn name(&self) -> &'static str {
+        "Цилиндр"
+    }
+
+    fn spawn_visual(
+        &self,
+        root: Entity,
+        commands: &mut Commands,
+        meshes: &mut Assets<Mesh>,
+        materials: &mut Assets<StandardMaterial>,
+    ) {
+        self.spawn_parts(root, commands, meshes, materials);
     }
 }
 
@@ -365,6 +369,29 @@ mod tests {
                 assert!(barcode.normal.dot(face.normal) > 0.95);
             }
         }
+    }
+
+    /// Регрессия: у цилиндра, лежащего ровно на боку, направление «вниз»
+    /// строго горизонтально (`dir.y == 0`). Раньше опорная точка бралась
+    /// через `f32::signum`, который на нуле возвращает `+1.0`, — и опора
+    /// уезжала на верхний торец (`y = +h/2`) вместо середины образующей.
+    /// Это завышало глубину проникновения в пол и давало неверное плечо
+    /// `r` в импульсной формуле удара.
+    #[test]
+    fn support_on_exactly_horizontal_dir_stays_on_generatrix() {
+        let t = sample();
+        for dir in [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z] {
+            let s = t.support(dir);
+            assert!(
+                s.y.abs() < 1e-6,
+                "опора при горизонтальном {dir:?} уехала на торец: {s:?}"
+            );
+            // По радиусу опора при этом на боковой поверхности.
+            assert!((Vec2::new(s.x, s.z).length() - RADIUS).abs() < 1e-5, "{s:?}");
+        }
+        // Знак по-прежнему работает, когда он осмыслен.
+        assert!((t.support(Vec3::Y).y - HEIGHT / 2.0).abs() < 1e-6);
+        assert!((t.support(Vec3::NEG_Y).y + HEIGHT / 2.0).abs() < 1e-6);
     }
 
     #[test]
