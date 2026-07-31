@@ -42,6 +42,30 @@ pub struct AnalyticalArea {
     pub per_zone: Vec<(Zone, f32)>,
 }
 
+/// L belts in the pallet column, mirroring how `demo.rs` lays it out.
+///
+/// The column runs top-down: island rows take an M divert, and every other row
+/// takes an L that also covers the row below it. Counting this in closed form is
+/// fiddlier than replaying it, and replaying keeps the two definitions honest —
+/// the moment the layout changes, `analytical_scheme_matches_map` fails loudly
+/// instead of the schema quietly drifting.
+fn pallet_column_l_belts(line_y0: i32, ship_y: i32, n_sorters: i32, pitch: i32) -> i32 {
+    let is_island = |y: i32| (0..n_sorters).any(|i| line_y0 + i * pitch == y);
+    let mut l = 0;
+    let mut y = line_y0;
+    while y < ship_y {
+        if is_island(y) {
+            y += 1; // M divert
+        } else if !is_island(y + 1) && y + 1 < ship_y {
+            l += 1;
+            y += 2; // L covers this row and the next
+        } else {
+            y += 1; // M filler where an L would not fit
+        }
+    }
+    l
+}
+
 impl AreaScheme {
     /// Parameters of the built-in demo layout (`demo.rs` constants).
     pub fn demo() -> Self {
@@ -93,11 +117,17 @@ impl AreaScheme {
             // KTYa takeaway belts (§4.1): one L tile per pair of chute rows, 4 m² each.
             + ns * (c / 2) * 4
             + ns * c // pickup merge column
-            + ns * 4 // palletizer outfeed: L cells (§4.1), 4 m² each
+            // Pallet column `PALLET_X + 1`, from the first island row down to the
+            // ship row: `N_s + 1` M diverts (one per island, plus the ship row)
+            // and L belts filling the gaps between them, each spanning two rows.
+            // A gap of `P - 1` rows below an island takes `(P - 1) / 2` L belts.
+            + pallet_column_l_belts(self.line_y0, ship_y, ns, pitch) * 4
+            + (ns + 1)
             + (manual_y - self.line_y0) // spine column (buffer row excluded)
-            // spine → ship link (§4.1): the 3-column gap takes one L belt (4 m²,
-            // two columns) plus one M cell closing the odd leftover column.
-            + 4 + 1
+            // spine → ship link: of the three columns between spine and ship
+            // buffer, the middle one already belongs to the pallet column above,
+            // so only two M cells are added here.
+            + 2
             + (2 * (g - 1) + 1) // gate feed column
             + g * 4 // gate approach belts: L cells (§4.1), 4 m² each
             // nonsort row: east across band remainder + island corridor + after ManualSort.

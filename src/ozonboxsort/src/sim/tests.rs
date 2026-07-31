@@ -524,7 +524,7 @@ fn belt_tiles_are_single_file() {
 fn belt_size_matches_cargo_gauge() {
     // ROAD_TO_100K §4.1: the size of a belt follows what physically rides on it.
     // S = loose parcel after singulation, M = mainline parcels, L = KTYa/pallets.
-    use crate::map::demo::{CHUTE_X, GATE_FEED_X, SCAN_X, SHIP_X, SPINE_X};
+    use crate::map::demo::{CHUTE_X, GATE_FEED_X, PALLET_X, SCAN_X};
     let map = demo_map();
 
     // Chute rows only: the nonsort corridor to ManualSort also crosses this column
@@ -555,30 +555,41 @@ fn belt_size_matches_cargo_gauge() {
     // One L tile spans two chute rows → one takeaway per pair of the 400 chutes.
     assert_eq!(takeaway.len(), DEMO_CHUTES as usize / 2);
 
-    // Pallet runs east of the spine: palletizer outfeeds and the ship-buffer link.
-    // L spans two columns, so an odd leftover column may be closed with a single M
-    // filler per row; everything else must be L.
-    let mut pallet_rows: std::collections::HashMap<i32, (u32, u32)> =
-        std::collections::HashMap::new();
-    for t in map
+    // Pallet column: every palletizer discharges onto it and it carries finished
+    // pallets south to the ship buffer, so it is the pallet-gauge run (§4.1).
+    // Its cells are L except at the island diverts, which are junctions and one
+    // cell wide by construction.
+    let pallet_col: Vec<_> = map
         .tiles()
-        .filter(|t| t.kind.is_conveyor() && t.pos.x > SPINE_X && t.pos.x < SHIP_X)
-    {
-        let e = pallet_rows.entry(t.pos.y).or_insert((0, 0));
-        match t.size {
-            TileSize::L => e.0 += 1,
-            _ => e.1 += 1,
-        }
-    }
-    assert!(!pallet_rows.is_empty(), "no pallet run east of the spine");
-    for (y, (l_cells, filler)) in &pallet_rows {
-        assert!(
-            *l_cells >= 1,
-            "pallet run at row {y} must use L belts (pallet 800×1200), got none"
-        );
-        assert!(
-            *filler <= 1,
-            "pallet run at row {y} has {filler} non-L cells; at most one filler allowed"
+        .filter(|t| t.kind.is_conveyor() && t.pos.x == PALLET_X + 1)
+        .collect();
+    assert!(!pallet_col.is_empty(), "no pallet column east of the palletizers");
+    let l_cells = pallet_col
+        .iter()
+        .filter(|t| t.size == TileSize::L)
+        .count();
+    let junctions = pallet_col
+        .iter()
+        .filter(|t| t.kind == TileKind::ConveyorTee)
+        .count();
+    assert!(
+        l_cells > pallet_col.len() / 2,
+        "pallet column should be mostly L (pallet 800×1200): {l_cells} of {}",
+        pallet_col.len()
+    );
+    // One divert per island plus the ship row; anything else means the column
+    // broke into pieces and pallets would be stranded.
+    assert_eq!(
+        junctions,
+        DEMO_SORTERS as usize + 1,
+        "pallet column must have exactly one junction per island plus the ship row"
+    );
+    for t in pallet_col.iter().filter(|t| t.kind != TileKind::ConveyorTee) {
+        assert_ne!(
+            t.size,
+            TileSize::S,
+            "pallet column cell at {:?} is S — far too small for a pallet",
+            t.pos
         );
     }
 

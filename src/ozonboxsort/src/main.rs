@@ -154,7 +154,11 @@ fn run_gui() {
             Update,
             (
                 ui::apply_preview_request.after(ui::action_clicks),
-                ui::refresh_preview_on_recirculation.after(ui::apply_preview_request),
+                // Must follow `sim_tick`: that is what fills `face_turns`, and
+                // reading before it would always see last frame's queue.
+                ui::show_face_turns
+                    .after(ui::apply_preview_request)
+                    .after(sim_tick),
             )
                 .in_set(libobj::PreviewSpawnSet),
         )
@@ -177,15 +181,29 @@ fn run_gui() {
         .run();
 }
 
-fn setup_camera(mut commands: Commands, map: Res<MapRes>) {
+fn setup_camera(mut commands: Commands, map: Res<MapRes>, windows: Query<&Window>) {
     let (w, h) = map.0.bounds.world_size();
+
+    // Frame the whole facility on the first frame. At scale 1 the demo map is
+    // 49×482 cells ≈ 3136×30848 px against a ~1520×920 viewport — about 3% of
+    // the layout, centred on the middle of the hall, so the docks at the top and
+    // the 24 outbound gates at the bottom were both off-screen. Nothing was
+    // missing from the map; it simply could not be seen.
+    let (vw, vh) = windows
+        .iter()
+        .next()
+        .map(|win| (win.width(), win.height()))
+        .unwrap_or((1520.0, 920.0));
+    // `scale` is world units per screen unit: > 1 zooms out.
+    let scale = (w / vw.max(1.0)).max(h / vh.max(1.0)) * 1.06; // 6% margin
+
     commands.spawn((
         Camera2d,
         Projection::Orthographic(OrthographicProjection {
-            scale: 1.0,
+            scale,
             ..OrthographicProjection::default_2d()
         }),
-        Transform::from_xyz(w * 0.45, h * 0.45, 0.0),
+        Transform::from_xyz(w * 0.5, h * 0.5, 0.0),
     ));
 }
 

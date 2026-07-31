@@ -395,11 +395,35 @@ pub fn camera_pan_zoom(
     keys: Res<ButtonInput<KeyCode>>,
     mut camera_q: Query<(&mut Transform, &mut Projection), With<Camera2d>>,
     time: Res<Time>,
+    map: Res<MapRes>,
+    windows: Query<&Window>,
     mut scroll: MessageReader<bevy::input::mouse::MouseWheel>,
 ) {
     let Ok((mut tf, mut projection)) = camera_q.single_mut() else {
         return;
     };
+
+    let (map_w, map_h) = map.0.bounds.world_size();
+    let (vw, vh) = windows
+        .iter()
+        .next()
+        .map(|win| (win.width(), win.height()))
+        .unwrap_or((1520.0, 920.0));
+    // Zoom far enough out to hold the whole hall, with a little slack. The demo
+    // map needs ~35; the old hard limit of 4 made it impossible to ever see the
+    // layout end to end, so the gates simply looked absent.
+    let fit = (map_w / vw.max(1.0)).max(map_h / vh.max(1.0)) * 1.06;
+    let max_zoom = (fit * 1.5).max(4.0);
+
+    // F (or Home) frames the entire facility — the fastest way back when zoomed
+    // into a corner of a 49×482 map.
+    if keys.just_pressed(KeyCode::KeyF) || keys.just_pressed(KeyCode::Home) {
+        tf.translation.x = map_w * 0.5;
+        tf.translation.y = map_h * 0.5;
+        if let Projection::Orthographic(ortho) = projection.as_mut() {
+            ortho.scale = fit;
+        }
+    }
 
     // Zoom must go through OrthographicProjection.scale — scaling the
     // camera Transform makes sprites vanish past a threshold.
@@ -409,7 +433,7 @@ pub fn camera_pan_zoom(
         for ev in scroll.read() {
             // Scroll up → zoom in (smaller scale).
             let factor = 1.0 - ev.y * 0.1;
-            ortho.scale = (ortho.scale * factor).clamp(0.25, 4.0);
+            ortho.scale = (ortho.scale * factor).clamp(0.25, max_zoom);
         }
         zoom = ortho.scale;
     }

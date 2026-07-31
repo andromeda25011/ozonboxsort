@@ -89,10 +89,10 @@ pub fn t(lang: Lang, key: LocKey) -> &'static str {
         (Lang::Ru, LocKey::ActionPreview) => "3D товар",
         (Lang::En, LocKey::ActionPreview) => "3D item",
         (Lang::Ru, LocKey::FooterHint) => {
-            "ЛКМ поставить · ПКМ стереть · R поворот · [ ] направл. · Колёсико зум · СКМ/стрелки панорама · Пробел пауза · Tab скорость · , . спавн · − = направления"
+            "ЛКМ поставить · ПКМ стереть · R поворот · [ ] направл. · Колёсико зум · F вся карта · WASD/стрелки панорама · Пробел пауза · Tab скорость · , . спавн · − = направления"
         }
         (Lang::En, LocKey::FooterHint) => {
-            "LMB place · RMB erase · R rotate · [ ] dir · Wheel zoom · MMB/arrows pan · Space pause · Tab speed · , . spawn · − = directions"
+            "LMB place · RMB erase · R rotate · [ ] dir · Wheel zoom · F fit map · WASD/arrows pan · Space pause · Tab speed · , . spawn · − = directions"
         }
     }
 }
@@ -183,26 +183,33 @@ pub fn status_speed(lang: Lang, speed: &str) -> String {
     }
 }
 
-/// Preview opened for the parcel picked in the scene.
-pub fn status_preview_open(lang: Lang, item: u64, shape: &str) -> String {
+/// Preview mode armed: every §2.6 face turn will be shown, pausing the run.
+pub fn status_preview_on(lang: Lang) -> String {
     match lang {
-        Lang::Ru => format!("3D-превью: товар #{item} ({shape}) · ещё раз — закрыть"),
-        Lang::En => format!("3D preview: item #{item} ({shape}) · click again to close"),
+        Lang::Ru => {
+            "3D-режим включён: на каждом перевороте для пересканирования сим встаёт на паузу"
+                .into()
+        }
+        Lang::En => "3D mode on: the run pauses at every rescan face turn".into(),
     }
 }
 
-pub fn status_preview_closed(lang: Lang) -> String {
+pub fn status_preview_off(lang: Lang) -> String {
     match lang {
-        Lang::Ru => "3D-превью закрыто".into(),
-        Lang::En => "3D preview closed".into(),
+        Lang::Ru => "3D-режим выключен".into(),
+        Lang::En => "3D mode off".into(),
     }
 }
 
-/// Nothing picked: the preview needs a parcel selected by clicking it.
-pub fn status_preview_no_item(lang: Lang) -> String {
+/// A parcel was just turned onto a fresh face for a rescan (§2.6).
+pub fn status_preview_turn(lang: Lang, item: u64, shape: &str, retry: u8) -> String {
     match lang {
-        Lang::Ru => "Сначала кликните по товару в сцене (режим Курсор)".into(),
-        Lang::En => "Click a parcel in the scene first (Hand tool)".into(),
+        Lang::Ru => format!(
+            "Переворот на новую грань: товар #{item} ({shape}), попытка {retry} · пауза, жмите скорость"
+        ),
+        Lang::En => format!(
+            "Face turn for rescan: item #{item} ({shape}), retry {retry} · paused, press a speed"
+        ),
     }
 }
 

@@ -15,7 +15,7 @@ pub use item_gen::ShapeKind;
 pub use params::{SimParams, ANALYTICS_KTYA_OPEN_PER_HOUR};
 pub use snapshot::{HistorySample, SnapCache, TruckKind};
 #[cfg_attr(target_arch = "wasm32", allow(unused_imports))]
-pub use world::{OpAgg, SimCommand, SimMetrics, SimWorld, Speed};
+pub use world::{FaceTurn, OpAgg, SimCommand, SimMetrics, SimWorld, Speed};
 
 use bevy::prelude::Resource;
 

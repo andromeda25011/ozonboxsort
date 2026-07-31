@@ -999,9 +999,9 @@
                 x: 36,
                 y: 3,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
-            size: L,
+            size: M,
             sink_dir: 0,
         ),
         (
@@ -1162,6 +1162,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 4,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -1496,6 +1506,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 6,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 6,
             ),
@@ -1822,6 +1842,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 8,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -2156,6 +2186,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 10,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 10,
             ),
@@ -2482,6 +2522,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 12,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -2816,6 +2866,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 14,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 14,
             ),
@@ -3142,6 +3202,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 16,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -3476,6 +3546,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 18,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 18,
             ),
@@ -3802,6 +3882,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 20,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -4136,6 +4226,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 22,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 22,
             ),
@@ -4462,6 +4562,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 24,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -4796,6 +4906,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 26,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 26,
             ),
@@ -5122,6 +5242,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 28,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -5456,6 +5586,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 30,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 30,
             ),
@@ -5782,6 +5922,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 32,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -6116,6 +6266,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 34,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 34,
             ),
@@ -6442,6 +6602,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 36,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -6776,6 +6946,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 38,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 38,
             ),
@@ -7106,6 +7286,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 40,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 40,
             ),
@@ -7432,6 +7622,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 42,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -8069,9 +8269,9 @@
                 x: 36,
                 y: 45,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
-            size: L,
+            size: M,
             sink_dir: 0,
         ),
         (
@@ -8232,6 +8432,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 46,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -8566,6 +8776,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 48,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 48,
             ),
@@ -8892,6 +9112,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 50,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -9226,6 +9456,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 52,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 52,
             ),
@@ -9552,6 +9792,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 54,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -9886,6 +10136,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 56,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 56,
             ),
@@ -10212,6 +10472,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 58,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -10546,6 +10816,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 60,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 60,
             ),
@@ -10872,6 +11152,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 62,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -11206,6 +11496,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 64,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 64,
             ),
@@ -11532,6 +11832,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 66,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -11866,6 +12176,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 68,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 68,
             ),
@@ -12192,6 +12512,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 70,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -12526,6 +12856,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 72,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 72,
             ),
@@ -12852,6 +13192,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 74,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -13186,6 +13536,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 76,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 76,
             ),
@@ -13512,6 +13872,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 78,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -13846,6 +14216,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 80,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 80,
             ),
@@ -14176,6 +14556,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 82,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 82,
             ),
@@ -14502,6 +14892,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 84,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -15139,9 +15539,9 @@
                 x: 36,
                 y: 87,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
-            size: L,
+            size: M,
             sink_dir: 0,
         ),
         (
@@ -15302,6 +15702,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 88,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -15636,6 +16046,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 90,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 90,
             ),
@@ -15962,6 +16382,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 92,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -16296,6 +16726,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 94,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 94,
             ),
@@ -16622,6 +17062,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 96,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -16956,6 +17406,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 98,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 98,
             ),
@@ -17282,6 +17742,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 100,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -17616,6 +18086,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 102,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 102,
             ),
@@ -17942,6 +18422,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 104,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -18276,6 +18766,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 106,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 106,
             ),
@@ -18602,6 +19102,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 108,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -18936,6 +19446,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 110,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 110,
             ),
@@ -19262,6 +19782,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 112,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -19596,6 +20126,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 114,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 114,
             ),
@@ -19922,6 +20462,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 116,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -20256,6 +20806,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 118,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 118,
             ),
@@ -20582,6 +21142,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 120,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -20916,6 +21486,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 122,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 122,
             ),
@@ -21246,6 +21826,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 124,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 124,
             ),
@@ -21572,6 +22162,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 126,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -22209,9 +22809,9 @@
                 x: 36,
                 y: 129,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
-            size: L,
+            size: M,
             sink_dir: 0,
         ),
         (
@@ -22372,6 +22972,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 130,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -22706,6 +23316,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 132,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 132,
             ),
@@ -23032,6 +23652,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 134,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -23366,6 +23996,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 136,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 136,
             ),
@@ -23692,6 +24332,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 138,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -24026,6 +24676,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 140,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 140,
             ),
@@ -24352,6 +25012,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 142,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -24686,6 +25356,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 144,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 144,
             ),
@@ -25012,6 +25692,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 146,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -25346,6 +26036,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 148,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 148,
             ),
@@ -25672,6 +26372,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 150,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -26006,6 +26716,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 152,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 152,
             ),
@@ -26332,6 +27052,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 154,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -26666,6 +27396,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 156,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 156,
             ),
@@ -26992,6 +27732,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 158,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -27326,6 +28076,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 160,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 160,
             ),
@@ -27652,6 +28412,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 162,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -27986,6 +28756,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 164,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 164,
             ),
@@ -28316,6 +29096,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 166,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 166,
             ),
@@ -28642,6 +29432,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 168,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -29209,9 +30009,9 @@
                 x: 36,
                 y: 171,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
-            size: L,
+            size: M,
             sink_dir: 0,
         ),
         (
@@ -29372,6 +30172,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 172,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -29706,6 +30516,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 174,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 174,
             ),
@@ -30032,6 +30852,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 176,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -30366,6 +31196,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 178,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 178,
             ),
@@ -30692,6 +31532,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 180,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -31026,6 +31876,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 182,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 182,
             ),
@@ -31352,6 +32212,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 184,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -31686,6 +32556,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 186,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 186,
             ),
@@ -32016,6 +32896,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 188,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 188,
             ),
@@ -32342,6 +33232,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 190,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -32746,6 +33646,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 192,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 192,
             ),
@@ -33072,6 +33982,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 194,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -33406,6 +34326,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 196,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 196,
             ),
@@ -33732,6 +34662,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 198,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -34066,6 +35006,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 200,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 200,
             ),
@@ -34392,6 +35342,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 202,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -34726,6 +35686,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 204,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 204,
             ),
@@ -35052,6 +36022,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 206,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -35386,6 +36366,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 208,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 208,
             ),
@@ -35712,6 +36702,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 210,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -36279,9 +37279,9 @@
                 x: 36,
                 y: 213,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
-            size: L,
+            size: M,
             sink_dir: 0,
         ),
         (
@@ -36442,6 +37442,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 214,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -36776,6 +37786,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 216,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 216,
             ),
@@ -37102,6 +38122,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 218,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -37436,6 +38466,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 220,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 220,
             ),
@@ -37762,6 +38802,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 222,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -38096,6 +39146,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 224,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 224,
             ),
@@ -38422,6 +39482,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 226,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -38756,6 +39826,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 228,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 228,
             ),
@@ -39082,6 +40162,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 230,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -39416,6 +40506,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 232,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 232,
             ),
@@ -39742,6 +40842,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 234,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -40076,6 +41186,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 236,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 236,
             ),
@@ -40402,6 +41522,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 238,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -40736,6 +41866,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 240,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 240,
             ),
@@ -41062,6 +42202,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 242,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -41396,6 +42546,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 244,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 244,
             ),
@@ -41722,6 +42882,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 246,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -42056,6 +43226,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 248,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 248,
             ),
@@ -42386,6 +43566,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 250,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 250,
             ),
@@ -42712,6 +43902,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 252,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -43349,9 +44549,9 @@
                 x: 36,
                 y: 255,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
-            size: L,
+            size: M,
             sink_dir: 0,
         ),
         (
@@ -43512,6 +44712,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 256,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -43846,6 +45056,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 258,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 258,
             ),
@@ -44172,6 +45392,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 260,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -44506,6 +45736,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 262,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 262,
             ),
@@ -44832,6 +46072,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 264,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -45166,6 +46416,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 266,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 266,
             ),
@@ -45492,6 +46752,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 268,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -45826,6 +47096,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 270,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 270,
             ),
@@ -46152,6 +47432,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 272,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -46486,6 +47776,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 274,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 274,
             ),
@@ -46812,6 +48112,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 276,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -47146,6 +48456,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 278,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 278,
             ),
@@ -47472,6 +48792,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 280,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -47806,6 +49136,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 282,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 282,
             ),
@@ -48132,6 +49472,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 284,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -48466,6 +49816,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 286,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 286,
             ),
@@ -48792,6 +50152,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 288,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -49126,6 +50496,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 290,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 290,
             ),
@@ -49456,6 +50836,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 292,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 292,
             ),
@@ -49782,6 +51172,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 294,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -50419,9 +51819,9 @@
                 x: 36,
                 y: 297,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
-            size: L,
+            size: M,
             sink_dir: 0,
         ),
         (
@@ -50582,6 +51982,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 298,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -50916,6 +52326,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 300,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 300,
             ),
@@ -51242,6 +52662,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 302,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -51576,6 +53006,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 304,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 304,
             ),
@@ -51902,6 +53342,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 306,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -52236,6 +53686,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 308,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 308,
             ),
@@ -52562,6 +54022,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 310,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -52896,6 +54366,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 312,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 312,
             ),
@@ -53222,6 +54702,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 314,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -53556,6 +55046,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 316,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 316,
             ),
@@ -53882,6 +55382,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 318,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -54216,6 +55726,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 320,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 320,
             ),
@@ -54542,6 +56062,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 322,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -54876,6 +56406,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 324,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 324,
             ),
@@ -55202,6 +56742,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 326,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -55536,6 +57086,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 328,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 328,
             ),
@@ -55862,6 +57422,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 330,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -56196,6 +57766,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 332,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 332,
             ),
@@ -56526,6 +58106,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 334,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 334,
             ),
@@ -56852,6 +58442,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 336,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -57419,9 +59019,9 @@
                 x: 36,
                 y: 339,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
-            size: L,
+            size: M,
             sink_dir: 0,
         ),
         (
@@ -57582,6 +59182,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 340,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -57916,6 +59526,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 342,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 342,
             ),
@@ -58242,6 +59862,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 344,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -58576,6 +60206,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 346,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 346,
             ),
@@ -58902,6 +60542,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 348,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -59236,6 +60886,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 350,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 350,
             ),
@@ -59562,6 +61222,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 352,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -59896,6 +61566,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 354,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 354,
             ),
@@ -60226,6 +61906,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 356,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 356,
             ),
@@ -60552,6 +62242,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 358,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -60956,6 +62656,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 360,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 360,
             ),
@@ -61282,6 +62992,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 362,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -61616,6 +63336,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 364,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 364,
             ),
@@ -61942,6 +63672,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 366,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -62276,6 +64016,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 368,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 368,
             ),
@@ -62602,6 +64352,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 370,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -62936,6 +64696,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 372,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 372,
             ),
@@ -63262,6 +65032,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 374,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -63596,6 +65376,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 376,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 376,
             ),
@@ -63922,6 +65712,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 378,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -64489,9 +66289,9 @@
                 x: 36,
                 y: 381,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
-            size: L,
+            size: M,
             sink_dir: 0,
         ),
         (
@@ -64656,6 +66456,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 382,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 382,
             ),
@@ -64802,6 +66612,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 384,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -64956,6 +66776,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 386,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 386,
             ),
@@ -65102,6 +66932,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 388,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -65256,6 +67096,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 390,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 390,
             ),
@@ -65402,6 +67252,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 392,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -65556,6 +67416,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 394,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 394,
             ),
@@ -65702,6 +67572,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 396,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -65856,6 +67736,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 398,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 398,
             ),
@@ -66002,6 +67892,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 400,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -66156,6 +68056,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 402,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 402,
             ),
@@ -66302,6 +68212,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 404,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -66456,6 +68376,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 406,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 406,
             ),
@@ -66602,6 +68532,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 408,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -66756,6 +68696,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 410,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 410,
             ),
@@ -66902,6 +68852,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 412,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -67056,6 +69016,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 414,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 414,
             ),
@@ -67202,6 +69172,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 416,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -67356,6 +69336,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 418,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 418,
             ),
@@ -67506,6 +69496,16 @@
         ),
         (
             pos: (
+                x: 36,
+                y: 420,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 48,
                 y: 420,
             ),
@@ -67582,6 +69582,16 @@
             kind: ConveyorStraight,
             rot: (1),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 422,
+            ),
+            kind: ConveyorStraight,
+            rot: (3),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -67711,7 +69721,17 @@
             ),
             kind: ConveyorStraight,
             rot: (0),
-            size: L,
+            size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 36,
+                y: 425,
+            ),
+            kind: ConveyorTee,
+            rot: (0),
+            size: M,
             sink_dir: 0,
         ),
         (

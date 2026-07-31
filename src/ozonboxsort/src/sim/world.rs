@@ -98,6 +98,20 @@ impl Speed {
     }
 }
 
+/// A parcel sent round the §2.6 loop to be turned onto a fresh face.
+///
+/// Emitted for the 3D preview: the scanner failed to read the barcode, so the
+/// recirculation loop rotates the parcel to present another face. Carries the
+/// shape and the turn count, which is all the preview needs to rebuild the body
+/// in the pose the sim is holding it.
+#[derive(Debug, Clone, Copy)]
+pub struct FaceTurn {
+    pub item: u64,
+    pub shape: ShapeKind,
+    /// Recirculation passes this parcel has had, including the one just started.
+    pub retry_count: u8,
+}
+
 #[derive(Debug, Clone)]
 pub enum SimCommand {
     Start { map: Map, params: SimParams },
@@ -386,6 +400,14 @@ pub struct SimWorld {
     // BTreeMap (not HashMap) so iteration order is deterministic across processes;
     // several run-time loops draw RNG / schedule events in iteration order, so this
     // is required for `--seed` to reproduce a run bit-for-bit.
+    /// §2.6 face turns that happened since the UI last drained this queue.
+    ///
+    /// The DES itself does not care about them — this exists so the 3D preview
+    /// can show a parcel being turned over for a rescan. Filled only while
+    /// [`Self::show_face_turns`] is on, so a headless run costs nothing.
+    pub face_turns: Vec<FaceTurn>,
+    /// When true, record §2.6 face turns into [`Self::face_turns`].
+    pub show_face_turns: bool,
     nodes: BTreeMap<NodeId, NodeState>,
     items: BTreeMap<u64, Item>,
     trucks: BTreeMap<u64, Truck>,
@@ -470,6 +492,8 @@ impl Default for SimWorld {
             params: SimParams::default(),
             metrics: SimMetrics::default(),
             running: false,
+            face_turns: Vec::new(),
+            show_face_turns: false,
             nodes: BTreeMap::new(),
             items: BTreeMap::new(),
             trucks: BTreeMap::new(),
@@ -529,11 +553,15 @@ impl SimWorld {
             SimCommand::Stop => {
                 let params = self.params.clone();
                 let seed = params.rng_seed;
+                // The preview mode is a UI preference, not run state: keep it
+                // across a stop so the toggle does not silently turn itself off.
+                let show_face_turns = self.show_face_turns;
                 *self = Self::default();
                 self.params = params;
                 self.rng = SmallRng::seed_from_u64(seed);
                 self.running = false;
                 self.speed = Speed::Paused;
+                self.show_face_turns = show_face_turns;
             }
             SimCommand::SetSpeed(s) => {
                 self.speed = s;
@@ -552,7 +580,10 @@ impl SimWorld {
     }
 
     fn start(&mut self, map: Map, mut params: SimParams) {
+        // Same as Stop: the preview toggle survives a restart.
+        let show_face_turns = self.show_face_turns;
         *self = Self::default();
+        self.show_face_turns = show_face_turns;
 
         // Analytics: keep full logical direction space (default 400).
         // Physical sinks are chutes; dirs are mapped onto them — never clamp to chute count.
@@ -2094,8 +2125,17 @@ impl SimWorld {
             self.metrics.late_nonsort += 1;
             self.metrics.nonsort += 1;
         }
-        let _ = node;
-        let _ = recirc;
+        // §2.6: the parcel is about to be turned onto a fresh face for a rescan.
+        // Publish it so the 3D preview can show that turn happening.
+        if recirc && self.show_face_turns {
+            if let Some(it) = self.items.get(&item_id) {
+                self.face_turns.push(FaceTurn {
+                    item: item_id,
+                    shape: it.attrs.shape,
+                    retry_count: it.attrs.retry_count,
+                });
+            }
+        }
         if let Some(msg) = note {
             self.push_log(item_id, msg);
         }
@@ -3988,26 +4028,20 @@ impl SimWorld {
         best
     }
 
+    /// Any parcel currently on the floor, for the preview to show when the user
+    /// has not picked one. Deterministic (first by id) so the same run always
+    /// opens on the same parcel.
+    pub fn any_live_parcel(&self) -> Option<(u64, ShapeKind, u8)> {
+        self.items
+            .values()
+            .find(|it| matches!(it.payload, Payload::Parcel))
+            .map(|it| (it.id, it.attrs.shape, it.attrs.retry_count))
+    }
+
     pub fn selected_log(&self) -> Option<(u64, &ItemAttrs, &[String])> {
         let id = self.selected_item?;
         let it = self.items.get(&id)?;
         Some((id, &it.attrs, &it.log))
-    }
-
-    /// Marks one §2.6 recirculation pass on `item`, as the scanner would.
-    ///
-    /// Test-only hook: driving a real recirculation from the outside would mean
-    /// waiting for a no-read to land on one specific parcel, which no seed
-    /// guarantees. Returns `false` if the parcel has already left the floor.
-    #[cfg(test)]
-    pub fn bump_retry_count_for_test(&mut self, item: u64) -> bool {
-        match self.items.get_mut(&item) {
-            Some(it) => {
-                it.attrs.retry_count = it.attrs.retry_count.saturating_add(1);
-                true
-            }
-            None => false,
-        }
     }
 
     fn item_world_pos(&self, it: &Item) -> (f32, f32) {

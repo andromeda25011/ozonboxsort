@@ -831,22 +831,26 @@ pub fn action_clicks(
     }
 }
 
-/// Pending user request to flip the 3D preview, consumed by
-/// [`apply_preview_request`].
+/// State of the 3D preview mode, driven by the "3D товар" toggle.
+///
+/// This is a *mode*, not a one-shot viewer: while it is on, every parcel the
+/// simulation sends round the §2.6 recirculation loop is put on the podium at
+/// the moment it gets turned onto a fresh face, and the run is paused so the
+/// turn can actually be looked at. That is the whole point — a rescan is over
+/// in a fraction of a simulated second and would otherwise never be visible.
 #[derive(Resource, Default)]
 pub struct PreviewRequest {
+    /// Raised by the button, consumed by [`apply_preview_request`].
     pub toggle_requested: bool,
-    /// Item currently on the podium, so a second click on the same parcel closes
-    /// it while clicking a different one swaps the subject.
+    /// Whether the mode is armed.
+    pub enabled: bool,
+    /// Parcel currently on the podium, if any.
     pub shown_item: Option<u64>,
-    /// Recirculation count of `shown_item` as of the last rebuild. §2.6 turns the
-    /// parcel onto a fresh face between scans, and that is exactly what the
-    /// preview should show — so a bump here re-spawns the podium with the parcel
-    /// rotated by one face.
+    /// Face turns of `shown_item` already replayed onto the podium body.
     pub shown_retries: u8,
 }
 
-/// Opens/closes the libobj preview overlay for the selected parcel.
+/// Turns the preview mode on and off.
 ///
 /// The overlay renders inside the existing window on its own render layer
 /// (`libobj::PREVIEW_LAYER`) rather than opening an OS window: a second window
@@ -856,7 +860,7 @@ pub fn apply_preview_request(
     mut request: ResMut<PreviewRequest>,
     mut editor: ResMut<EditorState>,
     lang: Res<Lang>,
-    sim: Res<crate::sim::SimRes>,
+    mut sim: ResMut<crate::sim::SimRes>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     open: Query<Entity, With<libobj::PreviewOverlay>>,
@@ -865,41 +869,38 @@ pub fn apply_preview_request(
         return;
     }
     request.toggle_requested = false;
+    request.enabled = !request.enabled;
+    sim.0.show_face_turns = request.enabled;
 
-    let selected = sim
-        .0
-        .selected_log()
-        .map(|(id, attrs, _)| (id, attrs.shape, attrs.retry_count));
-    let was_open = libobj::despawn_preview_overlay(&mut commands, &open);
-
-    let Some((id, shape, retries)) = selected else {
-        // Nothing picked: closing an open preview is still a sensible outcome.
-        editor.status = if was_open {
-            i18n::status_preview_closed(*lang)
-        } else {
-            i18n::status_preview_no_item(*lang)
-        };
+    if !request.enabled {
+        libobj::despawn_preview_overlay(&mut commands, &open);
+        sim.0.face_turns.clear();
         request.shown_item = None;
-        return;
-    };
-
-    // Same parcel already on the podium → the click means "close".
-    if was_open && request.shown_item == Some(id) {
-        request.shown_item = None;
-        editor.status = i18n::status_preview_closed(*lang);
+        request.shown_retries = 0;
+        editor.status = i18n::status_preview_off(*lang);
         return;
     }
 
-    spawn_parcel_preview(
-        shape,
-        retries,
-        &mut commands,
-        &mut meshes,
-        &mut materials,
-    );
-    request.shown_item = Some(id);
+    // Arming the mode shows something straight away rather than waiting for the
+    // first rescan, which may be a while: prefer a parcel the user has clicked,
+    // else any live one, else a plain box as a stand-in.
+    let subject = sim
+        .0
+        .selected_log()
+        .map(|(id, attrs, _)| (Some(id), attrs.shape, attrs.retry_count))
+        .or_else(|| {
+            sim.0
+                .any_live_parcel()
+                .map(|(id, shape, retries)| (Some(id), shape, retries))
+        })
+        .unwrap_or((None, crate::sim::ShapeKind::Korobka, 0));
+
+    let (id, shape, retries) = subject;
+    libobj::despawn_preview_overlay(&mut commands, &open);
+    spawn_parcel_preview(shape, retries, &mut commands, &mut meshes, &mut materials);
+    request.shown_item = id;
     request.shown_retries = retries;
-    editor.status = i18n::status_preview_open(*lang, id, shape.label());
+    editor.status = i18n::status_preview_on(*lang);
 }
 
 /// Puts the parcel on the podium, turned onto the face §2.6 recirculation has
@@ -923,7 +924,7 @@ fn spawn_parcel_preview(
     }
     libobj::spawn_preview_overlay(
         tovar.as_ref(),
-        Vec2::new(0.26, 0.34),
+        Vec2::new(0.30, 0.40),
         commands,
         meshes,
         materials,
@@ -931,42 +932,53 @@ fn spawn_parcel_preview(
     );
 }
 
-/// Re-spawns the podium when the shown parcel gets recirculated, so the preview
-/// tracks the parcel being turned over instead of freezing at its opening pose.
-pub fn refresh_preview_on_recirculation(
+/// While the mode is on: show each §2.6 face turn as it happens and pause.
+///
+/// The sim queues turns in `face_turns`; this drains the queue, rebuilds the
+/// podium for the newest one and stops the clock. Pausing is the point — a
+/// rescan takes a fraction of a simulated second, so without it the parcel would
+/// flash past unseen. The user resumes with the speed buttons, and the next turn
+/// pauses again.
+pub fn show_face_turns(
     mut commands: Commands,
     mut request: ResMut<PreviewRequest>,
-    sim: Res<crate::sim::SimRes>,
+    mut editor: ResMut<EditorState>,
+    lang: Res<Lang>,
+    mut sim: ResMut<crate::sim::SimRes>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     open: Query<Entity, With<libobj::PreviewOverlay>>,
 ) {
-    let Some(shown) = request.shown_item else {
-        return;
-    };
-    if open.is_empty() {
+    if !request.enabled {
         return;
     }
-    let Some((_, shape, retries)) = sim
-        .0
-        .selected_log()
-        .map(|(id, attrs, _)| (id, attrs.shape, attrs.retry_count))
-        .filter(|(id, _, _)| *id == shown)
-    else {
-        // Parcel left the floor (delivered, scrapped, dropped): drop the podium
-        // with it rather than showing a stale object.
-        libobj::despawn_preview_overlay(&mut commands, &open);
-        request.shown_item = None;
-        request.shown_retries = 0;
+    // Only the newest turn is worth showing: several can land in one frame at
+    // high speed, and the podium can hold one parcel.
+    let Some(turn) = sim.0.face_turns.last().copied() else {
         return;
     };
-    if retries == request.shown_retries {
-        return;
-    }
+    sim.0.face_turns.clear();
+
     libobj::despawn_preview_overlay(&mut commands, &open);
-    spawn_parcel_preview(shape, retries, &mut commands, &mut meshes, &mut materials);
-    request.shown_retries = retries;
+    spawn_parcel_preview(
+        turn.shape,
+        turn.retry_count,
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+    );
+    request.shown_item = Some(turn.item);
+    request.shown_retries = turn.retry_count;
+
+    sim.0.apply(crate::sim::SimCommand::SetSpeed(crate::sim::Speed::Paused));
+    editor.status = i18n::status_preview_turn(
+        *lang,
+        turn.item,
+        turn.shape.label(),
+        turn.retry_count,
+    );
 }
+
 
 pub fn update_hud(
     editor: Res<EditorState>,
@@ -1178,7 +1190,7 @@ mod preview_tests {
     use crate::map::demo_map;
     use crate::sim::{SimCommand, SimParams, SimRes, Speed};
 
-    /// Minimal app carrying just what `apply_preview_request` touches.
+    /// Minimal app carrying just what the preview systems touch.
     fn test_app() -> App {
         let mut app = App::new();
         app.add_plugins((MinimalPlugins, AssetPlugin::default()))
@@ -1192,7 +1204,7 @@ mod preview_tests {
                 Update,
                 (
                     apply_preview_request,
-                    refresh_preview_on_recirculation.after(apply_preview_request),
+                    show_face_turns.after(apply_preview_request),
                 ),
             );
         app
@@ -1205,8 +1217,15 @@ mod preview_tests {
             .count()
     }
 
-    /// Run the sim until at least one parcel exists, then select it.
-    fn select_a_parcel(app: &mut App) -> u64 {
+    fn press_button(app: &mut App) {
+        app.world_mut()
+            .resource_mut::<PreviewRequest>()
+            .toggle_requested = true;
+        app.update();
+    }
+
+    /// A running sim with parcels on the floor.
+    fn running_sim() -> SimRes {
         let mut sim = SimRes::default();
         let mut params = SimParams::default();
         params.arr_truck_in = 2.0;
@@ -1219,109 +1238,113 @@ mod preview_tests {
         });
         sim.0.apply(SimCommand::SetSpeed(Speed::Max));
         sim.0.step_until(120.0);
-        // Pick whatever parcel sits closest to the first live item.
-        let snap = sim.0.snapshot();
-        let item = snap
-            .items
-            .first()
-            .expect("expected a live parcel after 120 s");
-        let id = sim
-            .0
-            .select_item_at(item.x, item.y, crate::map::TILE_PX * 2.0)
-            .expect("click near a live item must select it");
-        app.insert_resource(sim);
-        id
+        sim
     }
 
     #[test]
-    fn preview_button_spawns_and_clears_the_overlay() {
-        // Guards the wiring that was missing: the button used to raise a flag
-        // nobody consumed, so nothing ever appeared on screen.
+    fn toggle_arms_the_mode_and_shows_something_immediately() {
+        // The button is a mode switch, not a viewer for a hand-picked parcel:
+        // arming it must put a body on the podium right away, without the user
+        // having to click a parcel first.
         let mut app = test_app();
-        let id = select_a_parcel(&mut app);
+        app.insert_resource(running_sim());
 
-        app.world_mut().resource_mut::<PreviewRequest>().toggle_requested = true;
-        app.update();
+        press_button(&mut app);
 
-        let overlay = app
-            .world_mut()
-            .query_filtered::<Entity, With<libobj::PreviewOverlay>>()
-            .iter(app.world())
-            .count();
+        assert!(app.world().resource::<PreviewRequest>().enabled);
         assert!(
-            overlay > 0,
-            "preview request must spawn overlay entities (camera, lights, podium, subject)"
+            app.world().resource::<SimRes>().0.show_face_turns,
+            "arming the mode must ask the sim to record face turns"
         );
-        assert_eq!(
-            app.world().resource::<PreviewRequest>().shown_item,
-            Some(id),
-            "the overlay must remember which parcel it shows"
+        assert!(
+            overlay_count(&mut app) > 0,
+            "arming the mode must show a parcel straight away"
         );
 
-        // Second click on the same parcel closes it.
-        app.world_mut().resource_mut::<PreviewRequest>().toggle_requested = true;
-        app.update();
-        let overlay_after = app
-            .world_mut()
-            .query_filtered::<Entity, With<libobj::PreviewOverlay>>()
-            .iter(app.world())
-            .count();
-        assert_eq!(overlay_after, 0, "second click must despawn the overlay");
-        assert_eq!(app.world().resource::<PreviewRequest>().shown_item, None);
+        press_button(&mut app);
+        assert!(!app.world().resource::<PreviewRequest>().enabled);
+        assert!(!app.world().resource::<SimRes>().0.show_face_turns);
+        assert_eq!(overlay_count(&mut app), 0, "disarming must clear the podium");
     }
 
     #[test]
-    fn preview_follows_recirculation_turns() {
-        // §2.6 turns the parcel onto a new face between scans. The podium must
-        // follow that instead of freezing at the pose it opened with.
+    fn mode_arms_even_with_no_parcels_on_the_floor() {
+        // Pressed before Start there is nothing live to show, but the mode still
+        // has to arm — otherwise the button looks broken.
         let mut app = test_app();
-        let id = select_a_parcel(&mut app);
+        press_button(&mut app);
 
-        app.world_mut().resource_mut::<PreviewRequest>().toggle_requested = true;
-        app.update();
-        assert!(overlay_count(&mut app) > 0, "preview should be open");
-        let opened_at = app.world().resource::<PreviewRequest>().shown_retries;
-
-        // Idle frame: nothing recirculated, so the podium must be left alone.
-        app.update();
-        assert_eq!(
-            app.world().resource::<PreviewRequest>().shown_retries,
-            opened_at,
-            "a quiet frame must not rebuild the podium"
+        assert!(app.world().resource::<PreviewRequest>().enabled);
+        assert!(
+            overlay_count(&mut app) > 0,
+            "with no live parcel the preview falls back to a sample body"
         );
+    }
 
-        // Force a recirculation on the shown parcel and let the system react.
-        let bumped = app
-            .world_mut()
+    #[test]
+    fn face_turn_rebuilds_the_podium_and_pauses() {
+        // The point of the mode: when the sim sends a parcel round the §2.6 loop
+        // to be turned onto a fresh face, that turn is shown and the run stops so
+        // it can be seen.
+        let mut app = test_app();
+        app.insert_resource(running_sim());
+        press_button(&mut app);
+
+        app.world_mut()
             .resource_mut::<SimRes>()
             .0
-            .bump_retry_count_for_test(id);
-        assert!(bumped, "test parcel {id} should still be on the floor");
+            .apply(SimCommand::SetSpeed(Speed::Max));
+
+        // Queue a face turn exactly as `apply_machine_effects` would.
+        let turn = crate::sim::FaceTurn {
+            item: 4711,
+            shape: crate::sim::ShapeKind::Korobka,
+            retry_count: 2,
+
+        };
+        app.world_mut().resource_mut::<SimRes>().0.face_turns.push(turn);
         app.update();
 
-        assert!(overlay_count(&mut app) > 0, "podium must stay on screen");
+        let req = app.world().resource::<PreviewRequest>();
+        assert_eq!(req.shown_item, Some(4711), "podium must show the turned parcel");
+        assert_eq!(req.shown_retries, 2, "and hold it at the turn it just took");
+        assert!(overlay_count(&mut app) > 0);
         assert_eq!(
-            app.world().resource::<PreviewRequest>().shown_retries,
-            opened_at + 1,
-            "podium must be rebuilt with the parcel turned one more face"
+            app.world().resource::<SimRes>().0.speed,
+            Speed::Paused,
+            "a face turn must pause the run so it is visible"
+        );
+        assert!(
+            app.world().resource::<SimRes>().0.face_turns.is_empty(),
+            "the queue must be drained, or the run would re-pause every frame"
         );
     }
 
     #[test]
-    fn preview_without_selection_reports_instead_of_spawning() {
+    fn face_turns_are_ignored_while_the_mode_is_off() {
         let mut app = test_app();
-        app.world_mut().resource_mut::<PreviewRequest>().toggle_requested = true;
+        app.insert_resource(running_sim());
+        app.world_mut()
+            .resource_mut::<SimRes>()
+            .0
+            .apply(SimCommand::SetSpeed(Speed::Max));
+        let before = app.world().resource::<SimRes>().0.speed;
+
+        app.world_mut().resource_mut::<SimRes>().0.face_turns.push(
+            crate::sim::FaceTurn {
+                item: 1,
+                shape: crate::sim::ShapeKind::Korobka,
+                retry_count: 1,
+
+            },
+        );
         app.update();
 
-        let overlay = app
-            .world_mut()
-            .query_filtered::<Entity, With<libobj::PreviewOverlay>>()
-            .iter(app.world())
-            .count();
-        assert_eq!(overlay, 0, "no parcel picked → nothing to show");
-        assert!(
-            !app.world().resource::<EditorState>().status.is_empty(),
-            "the user must be told why nothing opened"
+        assert_eq!(overlay_count(&mut app), 0, "mode off → nothing on screen");
+        assert_eq!(
+            app.world().resource::<SimRes>().0.speed,
+            before,
+            "mode off must not touch the clock"
         );
     }
 }

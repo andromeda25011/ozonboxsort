@@ -46,7 +46,7 @@ pub const CHUTE_X: i32 = SCAN_X + 6;
 const PICK_X: i32 = SCAN_X + 9;
 const SEAL_X: i32 = SCAN_X + 10;
 pub const SPINE_X: i32 = SCAN_X + 11;
-const PALLET_X: i32 = SCAN_X + 12;
+pub const PALLET_X: i32 = SCAN_X + 12;
 pub const SHIP_X: i32 = SCAN_X + 15;
 /// Divert column feeding the outbound gates; gate approach belts sit at `+1` (L).
 pub const GATE_FEED_X: i32 = SHIP_X + 2;
@@ -245,8 +245,9 @@ fn build_sorter_islands(map: &mut Map) {
         place(map, SEAL_X, y, TileKind::Seal, Rot(0), TileSize::M, 0);
         force_divert(map, SPINE_X, y);
         place(map, PALLET_X, y, TileKind::Palletizer, Rot(0), TileSize::M, 0);
-        // §4.1: palletizer outfeed carries a finished pallet (800×1200) — L.
-        ensure_conv_l(map, PALLET_X + 1, y, Rot(0));
+        // The cell east of the palletizer is part of the pallet column laid by
+        // `build_post_sort_spine_and_ship`: at an island row it is a divert that
+        // takes the discharge and carries it south to the ship buffer.
     }
 }
 
@@ -283,27 +284,54 @@ fn build_post_sort_spine_and_ship(map: &mut Map, ship_y: i32) {
         }
     }
     place(map, SHIP_X, ship_y, TileKind::ShipBuffer, Rot(0), TileSize::L, 0);
-    // §4.1: pallet run into the ship buffer is L (pallet 800×1200 needs the long cell).
-    // L spans two columns, so lay them in pairs and close any odd leftover column with
-    // an M cell — otherwise the last column stays empty and the ship buffer loses its feed.
-    let mut x = SPINE_X + 1;
-    while x < SHIP_X {
-        if x + 1 < SHIP_X {
-            ensure_conv_l(map, x, ship_y, Rot(0));
-            x += 2;
+
+    // Pallet column first: every palletizer discharges east onto `PALLET_X + 1`,
+    // and that column carries finished pallets south to the ship-buffer row.
+    // Without it the palletizers have no outbound edge at all, which is what
+    // `demo_map_validates` reports.
+    //
+    // Order matters. Laying the ship approach first would put an L at
+    // `SPINE_X + 1` spanning into this column, and the column would then
+    // overwrite half of it — leaving a hole that orphans the ship buffer and all
+    // 24 gates behind it.
+    for y in y_lo..ship_y {
+        if (0..DEMO_SORTERS).any(|i| line_y(i) == y) {
+            // At an island row the column both accepts the palletizer discharge
+            // from the west and continues south — that is a divert junction.
+            force_divert(map, PALLET_X + 1, y);
         } else {
-            ensure_conv(map, x, ship_y, Rot(0));
-            x += 1;
+            ensure_conv_l_or_m(map, PALLET_X + 1, y, Rot(3));
         }
     }
-    for i in 0..DEMO_SORTERS {
-        let y = line_y(i);
-        if PALLET_X + 1 < SPINE_X {
-            for x in (PALLET_X + 1)..SPINE_X {
-                ensure_conv(map, x, y, Rot(0));
-            }
-        }
+    force_divert(map, PALLET_X + 1, ship_y);
+
+    // §4.1: pallet run from the spine into the ship buffer. L where its 2x2
+    // footprint fits, M on the cells the pallet column left narrow.
+    for x in (SPINE_X + 1)..SHIP_X {
+        ensure_conv_l_or_m(map, x, ship_y, Rot(0));
     }
+}
+
+/// Cargo-gauge cell that never breaks the run: an L (pallet gauge, §4.1) where
+/// its whole 2×2 footprint is free, an M otherwise.
+///
+/// Laying L blindly is what breaks these columns — the footprint silently fails
+/// to place when a neighbouring cell is taken, leaving a hole that orphans
+/// everything downstream. Falling back to M keeps the path connected; the gauge
+/// is a physical nicety, connectivity is not.
+fn ensure_conv_l_or_m(map: &mut Map, x: i32, y: i32, rot: Rot) {
+    if map.get_at(CellPos::new(x, y)).is_some() {
+        return;
+    }
+    let footprint_free = [(1, 0), (0, 1), (1, 1)]
+        .iter()
+        .all(|(dx, dy)| map.get_at(CellPos::new(x + dx, y + dy)).is_none());
+    let size = if footprint_free {
+        TileSize::L
+    } else {
+        TileSize::M
+    };
+    force_place(map, x, y, TileKind::ConveyorStraight, rot, size, 0);
 }
 
 fn build_gate_yard(map: &mut Map, ship_y: i32) {
@@ -381,14 +409,6 @@ fn v_fill_straight(map: &mut Map, x: i32, y_from: i32, y_to: i32, rot: Rot) {
 fn ensure_conv(map: &mut Map, x: i32, y: i32, rot: Rot) {
     if map.get_at(CellPos::new(x, y)).is_none() {
         force_place(map, x, y, TileKind::ConveyorStraight, rot, TileSize::M, 0);
-    }
-}
-
-/// Cargo-grade belt (§4.1): L cell for KTYa/pallet runs. Footprint is 2×2, so the
-/// cell north/east of the anchor is consumed too — only call where that is free.
-fn ensure_conv_l(map: &mut Map, x: i32, y: i32, rot: Rot) {
-    if map.get_at(CellPos::new(x, y)).is_none() {
-        force_place(map, x, y, TileKind::ConveyorStraight, rot, TileSize::L, 0);
     }
 }
 
