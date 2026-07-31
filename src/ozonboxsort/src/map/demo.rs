@@ -36,17 +36,23 @@ const LINE_Y0: i32 = 3;
 const TRUNK_LANES: i32 = 10;
 const TRUNK_X: i32 = 9;
 
-const SCAN_X: i32 = TRUNK_X + TRUNK_LANES + 4;
+pub const SCAN_X: i32 = TRUNK_X + TRUNK_LANES + 4;
 const SORT_X: i32 = SCAN_X + 2;
 const EXIT_X: i32 = SCAN_X + 4;
 const FEED_X: i32 = SCAN_X + 5;
-const CHUTE_X: i32 = SCAN_X + 6;
-const PICK_X: i32 = SCAN_X + 8;
-const SEAL_X: i32 = SCAN_X + 9;
-const SPINE_X: i32 = SCAN_X + 10;
-const PALLET_X: i32 = SCAN_X + 11;
-const SHIP_X: i32 = SCAN_X + 13;
-const GATE_X: i32 = SCAN_X + 17;
+pub const CHUTE_X: i32 = SCAN_X + 6;
+/// Takeaway belt at `CHUTE_X + 1` is an L tile (§4.1) spanning two columns, so the
+/// pickup merge column and everything east of it shift one column further out.
+const PICK_X: i32 = SCAN_X + 9;
+const SEAL_X: i32 = SCAN_X + 10;
+pub const SPINE_X: i32 = SCAN_X + 11;
+const PALLET_X: i32 = SCAN_X + 12;
+pub const SHIP_X: i32 = SCAN_X + 15;
+/// Divert column feeding the outbound gates; gate approach belts sit at `+1` (L).
+pub const GATE_FEED_X: i32 = SHIP_X + 2;
+/// Gate approach is an L belt (§4.1), and L spans two columns (`feed_x+1`,
+/// `feed_x+2`), so the gate column sits one further east than the M-era layout.
+const GATE_X: i32 = SCAN_X + 20;
 
 pub fn demo_map() -> Map {
     let islands_bottom = line_y(DEMO_SORTERS - 1) + CHUTE_ROWS;
@@ -165,10 +171,14 @@ fn build_intakes_and_fanout(map: &mut Map) {
         for j in 0..TRUNK_LANES {
             force_divert(map, TRUNK_X + j, ly);
         }
-        for x in trunk_east()..(SCAN_X - 2) {
+        for x in trunk_east()..(SCAN_X - 3) {
             ensure_conv(map, x, ly, Rot(0));
         }
-        place(map, SCAN_X - 2, ly, TileKind::Singulator, Rot(0), TileSize::M, 0);
+        place(map, SCAN_X - 3, ly, TileKind::Singulator, Rot(0), TileSize::M, 0);
+        // §4.1: post-singulation belt carries one loose parcel (≤320 mm) — S.
+        // `SCAN_X - 1` stays a divert tee: that is where the §2.6 recirculation
+        // loop rejoins the scan line, so the S run sits between it and the singulator.
+        force_place(map, SCAN_X - 2, ly, TileKind::ConveyorStraight, Rot(0), TileSize::S, 0);
         ensure_conv(map, SCAN_X - 1, ly, Rot(0));
     }
 
@@ -210,7 +220,17 @@ fn build_sorter_islands(map: &mut Map) {
             }
             let dir = (i as u16) + (r as u16) * DEMO_SORTERS as u16;
             place(map, CHUTE_X, cy, TileKind::Sink, Rot(0), TileSize::M, dir);
-            place(map, CHUTE_X + 1, cy, TileKind::ConveyorStraight, Rot(0), TileSize::M, 0);
+            // §4.1: the takeaway belt carries a sealed KTYa (600×400) — L. Its 2×2
+            // footprint spans two chute rows, so anchor it on even rows only; the
+            // odd row above feeds into the same tile (`tiles_touch` matches any
+            // shared edge), which is exactly the physical "one takeaway per pair".
+            if r % 2 == 0 && r + 1 < CHUTE_ROWS {
+                force_place(map, CHUTE_X + 1, cy, TileKind::ConveyorStraight, Rot(0), TileSize::L, 0);
+            } else if r % 2 == 1 {
+                // Covered by the L tile anchored one row south.
+            } else {
+                place(map, CHUTE_X + 1, cy, TileKind::ConveyorStraight, Rot(0), TileSize::M, 0);
+            }
             force_divert(map, PICK_X, cy); // merge pickup → south
         }
         // Fill pickup column between chutes with southbound straights where empty.
@@ -225,7 +245,8 @@ fn build_sorter_islands(map: &mut Map) {
         place(map, SEAL_X, y, TileKind::Seal, Rot(0), TileSize::M, 0);
         force_divert(map, SPINE_X, y);
         place(map, PALLET_X, y, TileKind::Palletizer, Rot(0), TileSize::M, 0);
-        ensure_conv(map, PALLET_X + 1, y, Rot(0));
+        // §4.1: palletizer outfeed carries a finished pallet (800×1200) — L.
+        ensure_conv_l(map, PALLET_X + 1, y, Rot(0));
     }
 }
 
@@ -262,8 +283,18 @@ fn build_post_sort_spine_and_ship(map: &mut Map, ship_y: i32) {
         }
     }
     place(map, SHIP_X, ship_y, TileKind::ShipBuffer, Rot(0), TileSize::L, 0);
-    for x in (SPINE_X + 1)..SHIP_X {
-        ensure_conv(map, x, ship_y, Rot(0));
+    // §4.1: pallet run into the ship buffer is L (pallet 800×1200 needs the long cell).
+    // L spans two columns, so lay them in pairs and close any odd leftover column with
+    // an M cell — otherwise the last column stays empty and the ship buffer loses its feed.
+    let mut x = SPINE_X + 1;
+    while x < SHIP_X {
+        if x + 1 < SHIP_X {
+            ensure_conv_l(map, x, ship_y, Rot(0));
+            x += 2;
+        } else {
+            ensure_conv(map, x, ship_y, Rot(0));
+            x += 1;
+        }
     }
     for i in 0..DEMO_SORTERS {
         let y = line_y(i);
@@ -276,7 +307,7 @@ fn build_post_sort_spine_and_ship(map: &mut Map, ship_y: i32) {
 }
 
 fn build_gate_yard(map: &mut Map, ship_y: i32) {
-    let feed_x = SHIP_X + 2;
+    let feed_x = GATE_FEED_X;
     force_divert(map, feed_x, ship_y);
     ensure_conv(map, SHIP_X + 1, ship_y, Rot(0));
     for g in 0..DEMO_GATES {
@@ -284,7 +315,8 @@ fn build_gate_yard(map: &mut Map, ship_y: i32) {
         force_divert(map, feed_x, gy);
         // Northbound fill between ship and gate with straights (not tees).
         v_fill_straight(map, feed_x, ship_y, gy, Rot(1));
-        place(map, feed_x + 1, gy, TileKind::ConveyorStraight, Rot(0), TileSize::M, 0);
+        // §4.1: gate approach carries loaded pallets/rollcages — L.
+        force_place(map, feed_x + 1, gy, TileKind::ConveyorStraight, Rot(0), TileSize::L, 0);
         place(map, GATE_X, gy, TileKind::DockOut, Rot(0), TileSize::L, g);
     }
 }
@@ -349,6 +381,14 @@ fn v_fill_straight(map: &mut Map, x: i32, y_from: i32, y_to: i32, rot: Rot) {
 fn ensure_conv(map: &mut Map, x: i32, y: i32, rot: Rot) {
     if map.get_at(CellPos::new(x, y)).is_none() {
         force_place(map, x, y, TileKind::ConveyorStraight, rot, TileSize::M, 0);
+    }
+}
+
+/// Cargo-grade belt (§4.1): L cell for KTYa/pallet runs. Footprint is 2×2, so the
+/// cell north/east of the anchor is consumed too — only call where that is free.
+fn ensure_conv_l(map: &mut Map, x: i32, y: i32, rot: Rot) {
+    if map.get_at(CellPos::new(x, y)).is_none() {
+        force_place(map, x, y, TileKind::ConveyorStraight, rot, TileSize::L, 0);
     }
 }
 

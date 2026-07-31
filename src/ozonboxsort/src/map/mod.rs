@@ -87,6 +87,9 @@ pub const PALETTE: &[(TileKind, TileSize, &str)] = &[
     (TileKind::ConveyorTeeSplit, TileSize::S, "T-split"),
     (TileKind::ConveyorTeeMerge, TileSize::S, "T-merge"),
     (TileKind::ConveyorTee, TileSize::M, "Tee"),
+    // All three gauges are placeable (§4.1): S = singulated parcel, M = mainline,
+    // L = KTYa/pallet runs.
+    (TileKind::ConveyorStraight, TileSize::S, "Conv S"),
     (TileKind::ConveyorStraight, TileSize::L, "Conv L"),
     (TileKind::DockIn, TileSize::L, "Dock IN"),
     (TileKind::Depalletizer, TileSize::M, "Depal"),

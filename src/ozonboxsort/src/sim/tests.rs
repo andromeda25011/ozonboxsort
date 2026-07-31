@@ -459,6 +459,108 @@ fn belt_tiles_are_single_file() {
 }
 
 #[test]
+fn belt_size_matches_cargo_gauge() {
+    // ROAD_TO_100K §4.1: the size of a belt follows what physically rides on it.
+    // S = loose parcel after singulation, M = mainline parcels, L = KTYa/pallets.
+    use crate::map::demo::{CHUTE_X, GATE_FEED_X, SCAN_X, SHIP_X, SPINE_X};
+    let map = demo_map();
+
+    // Chute rows only: the nonsort corridor to ManualSort also crosses this column
+    // further south and legitimately stays M (it carries loose parcels, not KTYa).
+    let chute_rows: std::collections::HashSet<i32> = map
+        .tiles()
+        .filter(|t| t.kind == TileKind::Sink)
+        .map(|t| t.pos.y)
+        .collect();
+    let takeaway: Vec<_> = map
+        .tiles()
+        .filter(|t| {
+            t.kind.is_conveyor() && t.pos.x == CHUTE_X + 1 && chute_rows.contains(&t.pos.y)
+        })
+        .collect();
+    assert!(
+        !takeaway.is_empty(),
+        "no KTYa takeaway belts found at CHUTE_X+1"
+    );
+    for t in &takeaway {
+        assert_eq!(
+            t.size,
+            TileSize::L,
+            "KTYa takeaway at {:?} must be L (KTYa 600×400)",
+            t.pos
+        );
+    }
+    // One L tile spans two chute rows → one takeaway per pair of the 400 chutes.
+    assert_eq!(takeaway.len(), DEMO_CHUTES as usize / 2);
+
+    // Pallet runs east of the spine: palletizer outfeeds and the ship-buffer link.
+    // L spans two columns, so an odd leftover column may be closed with a single M
+    // filler per row; everything else must be L.
+    let mut pallet_rows: std::collections::HashMap<i32, (u32, u32)> =
+        std::collections::HashMap::new();
+    for t in map
+        .tiles()
+        .filter(|t| t.kind.is_conveyor() && t.pos.x > SPINE_X && t.pos.x < SHIP_X)
+    {
+        let e = pallet_rows.entry(t.pos.y).or_insert((0, 0));
+        match t.size {
+            TileSize::L => e.0 += 1,
+            _ => e.1 += 1,
+        }
+    }
+    assert!(!pallet_rows.is_empty(), "no pallet run east of the spine");
+    for (y, (l_cells, filler)) in &pallet_rows {
+        assert!(
+            *l_cells >= 1,
+            "pallet run at row {y} must use L belts (pallet 800×1200), got none"
+        );
+        assert!(
+            *filler <= 1,
+            "pallet run at row {y} has {filler} non-L cells; at most one filler allowed"
+        );
+    }
+
+    let gate_approach: Vec<_> = map
+        .tiles()
+        .filter(|t| t.kind.is_conveyor() && t.pos.x == GATE_FEED_X + 1)
+        .collect();
+    assert_eq!(gate_approach.len(), DEMO_GATES as usize);
+    for t in &gate_approach {
+        assert_eq!(
+            t.size,
+            TileSize::L,
+            "gate approach at {:?} must be L (loaded pallets/rollcages)",
+            t.pos
+        );
+    }
+
+    // `SCAN_X - 1` is the §2.6 recirculation rejoin tee, so the singulated run is
+    // the cell west of it. Restrict to island rows: the nonsort corridor to
+    // ManualSort crosses the same column further south and stays M.
+    let island_rows: std::collections::HashSet<i32> = map
+        .tiles()
+        .filter(|t| t.kind == TileKind::Scanner)
+        .map(|t| t.pos.y)
+        .collect();
+    let post_singul: Vec<_> = map
+        .tiles()
+        .filter(|t| {
+            t.kind.is_conveyor() && t.pos.x == SCAN_X - 2 && island_rows.contains(&t.pos.y)
+        })
+        .collect();
+    assert_eq!(post_singul.len(), DEMO_SORTERS as usize);
+    for t in &post_singul {
+        assert_eq!(
+            t.size,
+            TileSize::S,
+            "post-singulation belt at {:?} must be S (one loose parcel)",
+            t.pos
+        );
+        assert_eq!(t.capacity(), 1, "S belt holds exactly one parcel");
+    }
+}
+
+#[test]
 fn logical_dir_399_maps_to_last_chute() {
     let map = demo_map();
     let mut world = SimWorld::default();

@@ -50,8 +50,10 @@ impl AreaScheme {
             n_docks: 8,
             trunk_lanes: 10,
             line_y0: 3,
-            // GATE_X + 6 with TRUNK_LANES=10 → SCAN_X=23 → GATE_X=40 → width 46.
-            width: 46,
+            // GATE_X + 6 with TRUNK_LANES=10 → SCAN_X=23 → GATE_X=43 → width 49.
+            // GATE_X gained three columns when the KTYa takeaway, palletizer outfeed
+            // and gate approach became L belts (§4.1); each L spans two columns.
+            width: 49,
         }
     }
 
@@ -86,15 +88,19 @@ impl AreaScheme {
             + 3 * ns // §2.6 recirculation loops
             + 2 * ns // island exit (scan tee + post-sorter belt)
             + ns * c // chute feed column
-            + ns * c // chute pickup belts
+            // KTYa takeaway belts (§4.1): one L tile per pair of chute rows, 4 m² each.
+            + ns * (c / 2) * 4
             + ns * c // pickup merge column
-            + ns // palletizer outfeed
+            + ns * 4 // palletizer outfeed: L cells (§4.1), 4 m² each
             + (manual_y - self.line_y0) // spine column (buffer row excluded)
-            + 2 // spine → ship link
+            // spine → ship link (§4.1): the 3-column gap takes one L belt (4 m²,
+            // two columns) plus one M cell closing the odd leftover column.
+            + 4 + 1
             + (2 * (g - 1) + 1) // gate feed column
-            + g // gate approach belts
-            // nonsort row: east across band remainder + island corridor + after ManualSort
-            + (13 + (k - 1));
+            + g * 4 // gate approach belts: L cells (§4.1), 4 m² each
+            // nonsort row: east across band remainder + island corridor + after ManualSort.
+            // Gained a column with the L-driven eastward shift of SPINE_X (§4.1).
+            + (14 + (k - 1));
 
         // §3 equipment per zone.
         let zones = [
