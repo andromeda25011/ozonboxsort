@@ -51,6 +51,7 @@ pub enum LocKey {
     ActionDirUp,
     ActionLang,
     ObjectTrace,
+    ActionPreview,
     FooterHint,
 }
 
@@ -88,6 +89,8 @@ pub fn t(lang: Lang, key: LocKey) -> &'static str {
         (Lang::En, LocKey::ActionLang) => "Lang",
         (Lang::Ru, LocKey::ObjectTrace) => "Трассировка объектов",
         (Lang::En, LocKey::ObjectTrace) => "Object trace",
+        (Lang::Ru, LocKey::ActionPreview) => "3D товар",
+        (Lang::En, LocKey::ActionPreview) => "3D item",
         (Lang::Ru, LocKey::FooterHint) => {
             "ЛКМ поставить · ПКМ стереть · R поворот · [ ] направл. · Колёсико зум · СКМ/стрелки панорама · Пробел пауза · Tab скорость · , . спавн · − = направления"
         }
@@ -202,6 +205,29 @@ pub fn status_object_trace_toggle(lang: Lang, on: bool) -> String {
             "Object trace: on (Start logs scan/manipulate; no speed-up)".into()
         }
         (Lang::En, false) => "Object trace: off".into(),
+    }
+}
+
+/// Preview opened for the parcel picked in the scene.
+pub fn status_preview_open(lang: Lang, item: u64, shape: &str) -> String {
+    match lang {
+        Lang::Ru => format!("3D-превью: товар #{item} ({shape}) · ещё раз — закрыть"),
+        Lang::En => format!("3D preview: item #{item} ({shape}) · click again to close"),
+    }
+}
+
+pub fn status_preview_closed(lang: Lang) -> String {
+    match lang {
+        Lang::Ru => "3D-превью закрыто".into(),
+        Lang::En => "3D preview closed".into(),
+    }
+}
+
+/// Nothing picked: the preview needs a parcel selected by clicking it.
+pub fn status_preview_no_item(lang: Lang) -> String {
+    match lang {
+        Lang::Ru => "Сначала кликните по товару в сцене (режим Курсор)".into(),
+        Lang::En => "Click a parcel in the scene first (Hand tool)".into(),
     }
 }
 

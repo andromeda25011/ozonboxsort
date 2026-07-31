@@ -4017,6 +4017,22 @@ impl SimWorld {
         Some((id, &it.attrs, &it.log))
     }
 
+    /// Marks one §2.6 recirculation pass on `item`, as the scanner would.
+    ///
+    /// Test-only hook: driving a real recirculation from the outside would mean
+    /// waiting for a no-read to land on one specific parcel, which no seed
+    /// guarantees. Returns `false` if the parcel has already left the floor.
+    #[cfg(test)]
+    pub fn bump_retry_count_for_test(&mut self, item: u64) -> bool {
+        match self.items.get_mut(&item) {
+            Some(it) => {
+                it.attrs.retry_count = it.attrs.retry_count.saturating_add(1);
+                true
+            }
+            None => false,
+        }
+    }
+
     fn item_world_pos(&self, it: &Item) -> (f32, f32) {
         match (it.state, it.from, it.to) {
             (ItemState::Moving, Some(a), Some(b)) => {

@@ -67,7 +67,12 @@ fn run_gui() {
                     ..default()
                 }),
         )
+        // In-window 3D preview of a picked parcel. Deliberately an overlay on its
+        // own render layer, not a second OS window: under WASM the app is a single
+        // canvas and a second window cannot exist.
+        .add_plugins(libobj::PreviewOverlayPlugin)
         .insert_resource(ClearColor(ui::theme::BG_APP))
+        .insert_resource(ui::PreviewRequest::default())
         .insert_resource(AppMode::Build)
         .insert_resource(ui::Lang::Ru)
         .insert_resource(ui::ObjectTraceMode::default())
@@ -113,6 +118,17 @@ fn run_gui() {
                 ui::refresh_localized,
                 ui::tweak_params,
             ),
+        )
+        // Must sit in PreviewSpawnSet: the plugin's systems fit the camera
+        // viewport and tag render layers of what this one spawns, and they are
+        // ordered strictly after this set.
+        .add_systems(
+            Update,
+            (
+                ui::apply_preview_request.after(ui::action_clicks),
+                ui::refresh_preview_on_recirculation.after(ui::apply_preview_request),
+            )
+                .in_set(libobj::PreviewSpawnSet),
         )
         .add_systems(
             Update,
