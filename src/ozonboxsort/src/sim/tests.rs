@@ -96,7 +96,7 @@ fn same_seed_is_reproducible() {
         let mut w = SimWorld::default();
         let mut p = SimParams::analytics();
         p.rng_seed = 20_240_718;
-        w.apply(SimCommand::Start { map: demo_map(), params: p, object_trace: false, });
+        w.apply(SimCommand::Start { map: demo_map(), params: p });
         w.apply(SimCommand::SetSpeed(Speed::Max));
         w.step_until(600.0);
         let m = &w.metrics;
@@ -108,6 +108,68 @@ fn same_seed_is_reproducible() {
         run(),
         run(),
         "two runs with the same seed must produce identical metrics"
+    );
+}
+
+#[test]
+fn chute_damage_is_scoped_to_the_box_not_each_parcel() {
+    // §3а.3 scopes p_kty_dmg_sort to the KTYa being filled. Rolling it per parcel
+    // turned a 0.3% box risk into 1-(1-p)^24 ~ 7%, inflating tare draw (§4.2) and
+    // scrap (§4.3) ~23x. Drive the probability to 1.0: with a per-box roll every
+    // box is damaged exactly once, so scrap can never exceed the number of boxes
+    // opened, which is bounded by the tare drawn from the pool.
+    let mut world = SimWorld::default();
+    let mut params = SimParams::default();
+    params.p_kty_dmg_sort = 1.0;
+    params.rng_seed = 11;
+    params.arr_truck_in = 2.0;
+    params.t_unload = 1.0;
+    params.items_per_truck_in = 400;
+    params.init_tare_pool = 4000;
+    world.apply(SimCommand::Start {
+        map: demo_map(),
+        params,
+    });
+    world.apply(SimCommand::SetSpeed(Speed::Max));
+    world.step_until(240.0);
+
+    let sorted = world.metrics.sorted;
+    let scrap = world.metrics.scrap;
+    assert!(sorted > 20, "need parcels in chutes to judge, got {sorted}");
+    // Per-parcel rolling would make scrap track `sorted` one-for-one at p = 1.0.
+    assert!(
+        scrap < sorted,
+        "scrap {scrap} vs {sorted} sorted: damage is being rolled per parcel, not per box"
+    );
+}
+
+#[test]
+fn sorter_return_flow_counts_toward_nonsort() {
+    // §3б.1: the manual-sort load is branch nonsort + retry-exhausted + the sorter
+    // return flow (misload and falls). Misload used to flag the parcel without
+    // touching metrics.nonsort, so the reported manual load was understated.
+    let mut world = SimWorld::default();
+    let mut params = SimParams::default();
+    params.p_misload = 1.0; // every sorted parcel misloads
+    params.p_nonsort = 0.0; // isolate the return flow from the §2.5 branch
+    params.p_noread = 0.0;
+    params.rng_seed = 13;
+    params.arr_truck_in = 2.0;
+    params.t_unload = 1.0;
+    params.items_per_truck_in = 200;
+    world.apply(SimCommand::Start {
+        map: demo_map(),
+        params,
+    });
+    world.apply(SimCommand::SetSpeed(Speed::Max));
+    world.step_until(240.0);
+
+    let misload = world.metrics.misload;
+    let nonsort = world.metrics.nonsort;
+    assert!(misload > 0, "expected misloads with p_misload = 1.0");
+    assert!(
+        nonsort >= misload,
+        "nonsort {nonsort} < misload {misload}: the sorter return flow is not counted (§3б.1)"
     );
 }
 
@@ -157,7 +219,7 @@ fn sim_delivers_items() {
     params.amr_batch = 2;
     params.n_amr = 4;
     params.rng_seed = 1;
-    world.apply(SimCommand::Start { map, params, object_trace: false });
+    world.apply(SimCommand::Start { map, params });
     world.apply(SimCommand::SetSpeed(Speed::Max));
     world.step_until(300.0);
     let snap = world.snapshot();
@@ -194,7 +256,7 @@ fn trucks_complete_cycle() {
     params.cap_pallet_buffer = 20;
     params.init_tare_pool = 500;
     params.rng_seed = 3;
-    world.apply(SimCommand::Start { map, params, object_trace: false });
+    world.apply(SimCommand::Start { map, params });
     world.apply(SimCommand::SetSpeed(Speed::Max));
     world.step_until(600.0);
     let snap = world.snapshot();
@@ -217,7 +279,7 @@ fn trucks_complete_cycle() {
 fn stop_clears_graph() {
     let map = demo_map();
     let mut world = SimWorld::default();
-    world.apply(SimCommand::Start { map, params: SimParams::default(), object_trace: false, });
+    world.apply(SimCommand::Start { map, params: SimParams::default() });
     world.step_until(2.0);
     assert!(!world.snapshot().nodes.is_empty());
     world.apply(SimCommand::Stop);
@@ -231,7 +293,7 @@ fn keeps_400_logical_directions_one_to_one() {
     let mut world = SimWorld::default();
     let mut params = SimParams::default();
     params.num_directions = ANALYTICS_NUM_DIRECTIONS;
-    world.apply(SimCommand::Start { map, params, object_trace: false });
+    world.apply(SimCommand::Start { map, params });
     assert_eq!(world.params.num_directions, 400);
     assert_eq!(world.chute_count(), DEMO_CHUTES as usize);
     assert_ne!(world.sink_for_dir(0), world.sink_for_dir(15));
@@ -565,7 +627,7 @@ fn logical_dir_399_maps_to_last_chute() {
     let map = demo_map();
     let mut world = SimWorld::default();
     let params = SimParams::default();
-    world.apply(SimCommand::Start { map: map.clone(), params, object_trace: false, });
+    world.apply(SimCommand::Start { map: map.clone(), params });
     assert_eq!(world.params.num_directions, 400);
     let last = map
         .tiles()
@@ -592,7 +654,7 @@ fn jam_bounce_does_not_lose_items() {
     params.pallets_per_truck_out = 12;
     params.rollcages_per_truck_out = 12;
     params.rng_seed = 7;
-    world.apply(SimCommand::Start { map, params, object_trace: false });
+    world.apply(SimCommand::Start { map, params });
     world.apply(SimCommand::SetSpeed(Speed::Max));
     world.step_until(30.0);
     let snap = world.snapshot();
@@ -622,7 +684,7 @@ fn interactive_does_not_stall_for_hours() {
     let mut world = SimWorld::default();
     let mut params = SimParams::interactive();
     params.rng_seed = 1;
-    world.apply(SimCommand::Start { map, params, object_trace: false });
+    world.apply(SimCommand::Start { map, params });
     world.apply(SimCommand::SetSpeed(Speed::Max));
 
     let mut last_spawned = 0u64;

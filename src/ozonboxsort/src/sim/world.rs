@@ -1,4 +1,11 @@
 //! Discrete-event world: event queue, nodes, items, trucks, metrics.
+//!
+//! Some of the reporting surface here (`OpAgg`, `op_stats`, `ops_diag`,
+//! `step_until`) is driven only by the native headless bench. The engine itself
+//! is identical on every target, so under WASM those entry points simply have no
+//! caller.
+
+#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
 use super::item_gen::{
     generate_item_attrs_cdf, build_dir_cdf, roll_direction_cdf, singul_probability,
@@ -61,18 +68,6 @@ impl Speed {
         }
     }
 
-    /// Tab-cycle when object-trace mode forbids acceleration (pause ↔ 1× only).
-    pub fn cycle_realtime(self) -> Self {
-        match self {
-            Speed::Paused => Speed::X1,
-            _ => Speed::Paused,
-        }
-    }
-
-    pub fn is_realtime(self) -> bool {
-        matches!(self, Speed::Paused | Speed::X1)
-    }
-
     pub fn label(self) -> &'static str {
         match self {
             Speed::Paused => "PAUSE",
@@ -105,12 +100,7 @@ impl Speed {
 
 #[derive(Debug, Clone)]
 pub enum SimCommand {
-    Start {
-        map: Map,
-        params: SimParams,
-        /// Log libobj `scan` / `manipulate` / `noise` and lock speed to pause/1×.
-        object_trace: bool,
-    },
+    Start { map: Map, params: SimParams },
     Stop,
     SetSpeed(Speed),
     SetParams(SimParams),
@@ -211,6 +201,10 @@ struct NodeState {
     soft_flush_at: f32,
     /// How many soft-flush deadlines already deferred (escalate to ship-any).
     soft_flush_gen: u8,
+    /// Chute: the open KTYa got damaged while being filled (§3а.3
+    /// `p_kty_dmg_sort`). Rolled once per box at open time — the spec scopes the
+    /// probability to the box, not to each parcel dropped into it.
+    kty_dmg_pending: bool,
     /// ShipBuffer: rollcage count (pallets in `cargo`).
     rollcages: u32,
     /// ShipBuffer fallback when map has no Palletizer tile.
@@ -389,8 +383,6 @@ pub struct SimWorld {
     pub params: SimParams,
     pub metrics: SimMetrics,
     pub running: bool,
-    /// When true: libobj ops are traced to the log, and speed > 1× is rejected.
-    pub object_trace: bool,
     // BTreeMap (not HashMap) so iteration order is deterministic across processes;
     // several run-time loops draw RNG / schedule events in iteration order, so this
     // is required for `--seed` to reproduce a run bit-for-bit.
@@ -478,7 +470,6 @@ impl Default for SimWorld {
             params: SimParams::default(),
             metrics: SimMetrics::default(),
             running: false,
-            object_trace: false,
             nodes: BTreeMap::new(),
             items: BTreeMap::new(),
             trucks: BTreeMap::new(),
@@ -534,13 +525,8 @@ impl Default for SimWorld {
 impl SimWorld {
     pub fn apply(&mut self, cmd: SimCommand) {
         match cmd {
-            SimCommand::Start {
-                map,
-                params,
-                object_trace,
-            } => self.start(map, params, object_trace),
+            SimCommand::Start { map, params } => self.start(map, params),
             SimCommand::Stop => {
-                libobj::set_operation_trace(false);
                 let params = self.params.clone();
                 let seed = params.rng_seed;
                 *self = Self::default();
@@ -550,11 +536,6 @@ impl SimWorld {
                 self.speed = Speed::Paused;
             }
             SimCommand::SetSpeed(s) => {
-                let s = if self.object_trace && !s.is_realtime() {
-                    Speed::X1
-                } else {
-                    s
-                };
                 self.speed = s;
                 if s != Speed::Paused {
                     self.running = true;
@@ -570,7 +551,7 @@ impl SimWorld {
         }
     }
 
-    fn start(&mut self, map: Map, mut params: SimParams, object_trace: bool) {
+    fn start(&mut self, map: Map, mut params: SimParams) {
         *self = Self::default();
 
         // Analytics: keep full logical direction space (default 400).
@@ -587,8 +568,6 @@ impl SimWorld {
         self.time_debt = 0.0;
         self.adj = build_adjacency(&map);
         self.running = true;
-        self.object_trace = object_trace;
-        libobj::set_operation_trace(object_trace);
         self.speed = Speed::X1;
 
         // Deterministic tile order: HashMap iteration is randomized per process, and
@@ -660,6 +639,7 @@ impl SimWorld {
                 fill_target: 0,
                 soft_flush_at: 0.0,
                 soft_flush_gen: 0,
+                kty_dmg_pending: false,
                 rollcages: 0,
                 ktya_acc: 0,
                 wx,
@@ -1155,7 +1135,7 @@ impl SimWorld {
     }
 
     fn push_log(&mut self, item_id: u64, msg: String) {
-        if !self.object_trace && self.selected_item != Some(item_id) {
+        if self.selected_item != Some(item_id) {
             return;
         }
         if let Some(it) = self.items.get_mut(&item_id) {
@@ -1164,41 +1144,6 @@ impl SimWorld {
                 let n = it.log.len() - 64;
                 it.log.drain(0..n);
             }
-        }
-    }
-
-    /// Side-effect-only libobj calls so `manipulate` / `scan` appear in the console.
-    /// Does not override DES scan/routing decisions.
-    fn trace_libobj_at_machine(&mut self, item_id: u64, kind: TileKind, recirc: bool) {
-        if !self.object_trace {
-            return;
-        }
-        let Some(it) = self.items.get(&item_id) else {
-            return;
-        };
-        if !matches!(it.payload, Payload::Parcel) {
-            return;
-        }
-        let shape = it.attrs.shape.to_tovar_shape();
-        let bad = it.attrs.bad_barcode;
-        let mut tovar = libobj::create_tovar(shape, &[]);
-        if bad {
-            tovar.barcode_mut().apply_damage(0.45);
-        }
-        match kind {
-            TileKind::Scanner => {
-                let _ = tovar.scan(&bevy::prelude::Transform::IDENTITY);
-                if recirc {
-                    tovar.manipulate(libobj::ManipulateConditions::for_face_turn(
-                        bevy::prelude::Vec3::Y,
-                        2.0,
-                    ));
-                }
-            }
-            TileKind::ManualSort => {
-                tovar.noise(bevy::prelude::Vec3::X, 0.5);
-            }
-            _ => {}
         }
     }
 
@@ -2105,7 +2050,14 @@ impl SimWorld {
                     {
                         self.metrics.misload += 1;
                         it.is_misload = true;
-                        it.attrs.is_nonsort = true;
+                        // §3б.1: the sorter return flow — misload and falls — is
+                        // part of the manual-sort load, so it counts toward
+                        // `nonsort`. Only flag a parcel that was not nonsort
+                        // already, so one parcel adds at most one to the counter.
+                        if !it.attrs.is_nonsort {
+                            it.attrs.is_nonsort = true;
+                            late_nonsort = true;
+                        }
                         it.passed_manual = false;
                         note = Some(format!(
                             "t={:.2} MISLOAD dir={} -> manual",
@@ -2143,10 +2095,10 @@ impl SimWorld {
             self.metrics.nonsort += 1;
         }
         let _ = node;
+        let _ = recirc;
         if let Some(msg) = note {
             self.push_log(item_id, msg);
         }
-        self.trace_libobj_at_machine(item_id, kind, recirc);
     }
 
     fn on_service_done(&mut self, item: u64, node: NodeId) {
@@ -2676,7 +2628,17 @@ impl SimWorld {
             .unwrap_or((0, 0));
         let has_open_kty = fill_target > 0 || cargo > 0;
 
-        if has_open_kty && self.rng.gen::<f32>() < self.params.p_kty_dmg_sort {
+        // §3а.3: the damage roll belongs to the KTYa, not to each parcel dropped
+        // into it — `kty_dmg_pending` was decided once when this box was opened.
+        // Rolling per parcel turned a 0.3% box risk into 1-(1-p)^24 ≈ 7%, which
+        // inflated tare draw (§4.2) and scrap (§4.3) by a factor of ~23.
+        let dmg_now = has_open_kty
+            && self
+                .nodes
+                .get(&sink)
+                .map(|n| n.kty_dmg_pending)
+                .unwrap_or(false);
+        if dmg_now {
             if self.tare_pool == 0 {
                 self.metrics.tare_empty += 1;
                 self.requeue_at(item, sink, true);
@@ -2691,10 +2653,13 @@ impl SimWorld {
                 .max(cargo.saturating_add(1))
                 .max(1);
             let soft = self.params.soft_chute_flush_seconds();
+            // The replacement box is a new KTYa, so it gets its own damage roll.
+            let next_dmg = self.rng.gen::<f32>() < self.params.p_kty_dmg_sort;
             if let Some(n) = self.nodes.get_mut(&sink) {
                 n.fill_target = fill;
                 n.soft_flush_at = soft.map(|s| self.time + s).unwrap_or(0.0);
                 n.soft_flush_gen = 0;
+                n.kty_dmg_pending = next_dmg;
             }
             if let Some(s) = soft {
                 self.schedule(self.time + s, EventKind::FlushChute { sink });
@@ -2733,10 +2698,13 @@ impl SimWorld {
             self.tare_pool = self.tare_pool.saturating_sub(1);
             let fill = self.params.sample_dist_fill(&mut self.rng).max(1);
             let soft = self.params.soft_chute_flush_seconds();
+            // §3а.3 damage roll: once per box, at open time.
+            let dmg = self.rng.gen::<f32>() < self.params.p_kty_dmg_sort;
             if let Some(n) = self.nodes.get_mut(&sink) {
                 n.fill_target = fill;
                 n.soft_flush_at = soft.map(|s| self.time + s).unwrap_or(0.0);
                 n.soft_flush_gen = 0;
+                n.kty_dmg_pending = dmg;
             }
             // Soft close (interactive only): ship under-filled KTYa if dir stays sparse.
             if let Some(s) = soft {
@@ -2864,10 +2832,13 @@ impl SimWorld {
                     .max(cargo)
                     .max(1);
                 let soft = self.params.soft_chute_flush_seconds();
+                // Reopening a box for the leftover parcels is a fresh KTYa (§3а.3).
+                let dmg = self.rng.gen::<f32>() < self.params.p_kty_dmg_sort;
                 if let Some(n) = self.nodes.get_mut(&sink) {
                     n.fill_target = fill;
                     n.soft_flush_at = soft.map(|s| self.time + s).unwrap_or(0.0);
                     n.soft_flush_gen = 0;
+                    n.kty_dmg_pending = dmg;
                 }
                 if cargo >= fill {
                     self.schedule(
@@ -2933,10 +2904,15 @@ impl SimWorld {
             return;
         }
         if let Some(n) = self.nodes.get_mut(&sink) {
-            n.cargo -= fill_target;
+            // Saturating like every other cargo mutation: `fill_target` is read
+            // before several early-return branches that can lower `cargo`, and a
+            // debug build would panic on overflow instead of degrading.
+            n.cargo = n.cargo.saturating_sub(fill_target);
             n.fill_target = 0;
             n.soft_flush_at = 0.0;
             n.soft_flush_gen = 0;
+            // Box is gone; the next one rolls its own §3а.3 damage.
+            n.kty_dmg_pending = false;
         }
         self.flush_pending.remove(&sink);
         self.spawn_ktya_from_chute(sink, fill_target, dir);
@@ -3304,11 +3280,12 @@ impl SimWorld {
             self.requeue_at(item, node, true);
             return;
         }
-        if !sealed && self.rng.gen::<f32>() < self.params.p_seal_fail {
-            self.metrics.seal_fail += 1;
-            self.requeue_at(item, node, true);
-            return;
-        }
+        // No second §3а.6 reseal roll here. A KTYa is born with
+        // `sealed = seal_nodes.is_empty()` (see `spawn_ktya_from_chute`), so
+        // `!sealed` implies sealers exist — and that case already returned above.
+        // The roll that used to sit here was therefore unreachable, and it would
+        // have double-counted `seal_fail` against the real roll at the Seal tile
+        // the moment anything started spawning unsealed KTYa elsewhere.
         let dir = self
             .items
             .get(&item)

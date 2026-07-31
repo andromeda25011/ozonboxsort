@@ -531,7 +531,6 @@ pub fn run_bench(mut args: BenchArgs) -> Result<(), String> {
     world.apply(SimCommand::Start {
         map,
         params: params.clone(),
-        object_trace: false,
     });
     world.apply(SimCommand::SetSpeed(Speed::Max));
 

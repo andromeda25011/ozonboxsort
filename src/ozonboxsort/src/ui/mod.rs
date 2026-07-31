@@ -57,16 +57,6 @@ pub struct ActionButton(pub ActionKind);
 #[derive(Component, Clone, Copy)]
 pub struct SpeedButton(pub crate::sim::Speed);
 
-/// Toggle before Start: libobj op logging + no acceleration.
-#[derive(Resource, Default, Clone, Copy)]
-pub struct ObjectTraceMode(pub bool);
-
-#[derive(Component)]
-pub struct ObjectTraceToggle;
-
-#[derive(Component)]
-pub struct ObjectTraceLabel;
-
 #[derive(Component)]
 pub struct Localized(pub LocKey);
 
@@ -264,32 +254,6 @@ fn setup_ui(commands: &mut Commands, assets: &GameAssets, lang: Lang) {
                     }
                 });
             }
-
-            // Object-trace checkbox (applies on next Start).
-            p.spawn((
-                Button,
-                ObjectTraceToggle,
-                Node {
-                    flex_direction: FlexDirection::Row,
-                    align_items: AlignItems::Center,
-                    column_gap: Val::Px(6.0),
-                    padding: UiRect::axes(Val::Px(8.0), Val::Px(5.0)),
-                    border: UiRect::all(Val::Px(1.0)),
-                    margin: UiRect::left(Val::Px(4.0)),
-                    ..default()
-                },
-                BackgroundColor(th::BG_PANEL_SOFT),
-                BorderColor::all(th::BORDER),
-                th::radius(6.0),
-            ))
-            .with_children(|b| {
-                b.spawn((
-                    ObjectTraceLabel,
-                    Text::new(object_trace_mark(false, lang)),
-                    ui_font(assets, 12.0),
-                    TextColor(th::TEXT),
-                ));
-            });
 
             // Sims-style speed cluster: ||  >  >>  >>>  >>>>
             p.spawn((
@@ -642,11 +606,6 @@ fn tool_colors(selected: bool, inter: Interaction, base: Color) -> (Color, Color
     (bg, border)
 }
 
-fn object_trace_mark(on: bool, lang: Lang) -> String {
-    let mark = if on { "[x]" } else { "[ ]" };
-    format!("{mark} {}", t(lang, LocKey::ObjectTrace))
-}
-
 pub fn refresh_palette_selection(
     editor: Res<EditorState>,
     mut hand: Query<
@@ -685,16 +644,9 @@ pub fn refresh_speed_selection(
         // In build mode nothing is "playing" — show pause as the resting state.
         crate::sim::Speed::Paused
     };
-    let lock_accel = sim.0.object_trace;
     for (inter, btn, mut bg, mut border) in &mut q {
         let on = btn.0 == current;
-        let blocked = lock_accel && !btn.0.is_realtime();
-        let base = if blocked {
-            th::BG_BTN.with_alpha(0.35)
-        } else {
-            th::BG_BTN
-        };
-        let (c, b) = tool_colors(on, *inter, base);
+        let (c, b) = tool_colors(on, *inter, th::BG_BTN);
         *bg = BackgroundColor(c);
         *border = BorderColor::all(b);
     }
@@ -718,53 +670,9 @@ pub fn speed_clicks(
             };
             continue;
         }
-        if sim.0.object_trace && !btn.0.is_realtime() {
-            editor.status = i18n::status_speed_locked(*lang);
-            continue;
-        }
         sim.0
             .apply(crate::sim::SimCommand::SetSpeed(btn.0));
         editor.status = i18n::status_speed(*lang, btn.0.label());
-    }
-}
-
-pub fn object_trace_clicks(
-    mode: Res<AppMode>,
-    lang: Res<Lang>,
-    mut editor: ResMut<EditorState>,
-    mut object_trace: ResMut<ObjectTraceMode>,
-    interaction: Query<&Interaction, (Changed<Interaction>, With<ObjectTraceToggle>)>,
-    mut label: Query<&mut Text, With<ObjectTraceLabel>>,
-) {
-    for inter in &interaction {
-        if *inter != Interaction::Pressed {
-            continue;
-        }
-        if *mode != AppMode::Build {
-            editor.status = match *lang {
-                Lang::Ru => "Трассировку можно менять только до Старта".into(),
-                Lang::En => "Toggle object trace before Start".into(),
-            };
-            continue;
-        }
-        object_trace.0 = !object_trace.0;
-        editor.status = i18n::status_object_trace_toggle(*lang, object_trace.0);
-        if let Ok(mut t) = label.single_mut() {
-            *t = Text::new(object_trace_mark(object_trace.0, *lang));
-        }
-    }
-}
-
-pub fn refresh_object_trace_label(
-    lang: Res<Lang>,
-    object_trace: Res<ObjectTraceMode>,
-    mut label: Query<&mut Text, With<ObjectTraceLabel>>,
-) {
-    if !lang.is_changed() && !object_trace.is_changed() && !object_trace.is_added() {
-        return;
-    }
-    if let Ok(mut t) = label.single_mut() {
-        *t = Text::new(object_trace_mark(object_trace.0, *lang));
     }
 }
 
@@ -837,7 +745,6 @@ pub fn action_clicks(
     mut params: ResMut<ParamsRes>,
     mut rebuild: ResMut<crate::view::RebuildMap>,
     mut lang: ResMut<Lang>,
-    object_trace: Res<ObjectTraceMode>,
     mut preview: ResMut<PreviewRequest>,
     interaction: Query<(&Interaction, &ActionButton), Changed<Interaction>>,
 ) {
@@ -903,15 +810,10 @@ pub fn action_clicks(
                         sim.0.apply(crate::sim::SimCommand::Start {
                             map: map.0.clone(),
                             params: params.0.clone(),
-                            object_trace: object_trace.0,
                         });
                         params.0.num_directions = sim.0.params.num_directions;
                         *mode = AppMode::Run;
-                        editor.status = if object_trace.0 {
-                            i18n::status_object_trace_run(*lang)
-                        } else {
-                            i18n::status_run(*lang).into()
-                        };
+                        editor.status = i18n::status_run(*lang).into();
                     }
                     AppMode::Run => {
                         sim.0.apply(crate::sim::SimCommand::Stop);
@@ -1314,7 +1216,6 @@ mod preview_tests {
         sim.0.apply(SimCommand::Start {
             map: demo_map(),
             params,
-            object_trace: false,
         });
         sim.0.apply(SimCommand::SetSpeed(Speed::Max));
         sim.0.step_until(120.0);

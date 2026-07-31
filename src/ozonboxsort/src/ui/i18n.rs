@@ -50,7 +50,6 @@ pub enum LocKey {
     ActionDirDown,
     ActionDirUp,
     ActionLang,
-    ObjectTrace,
     ActionPreview,
     FooterHint,
 }
@@ -87,8 +86,6 @@ pub fn t(lang: Lang, key: LocKey) -> &'static str {
         (Lang::En, LocKey::ActionDirUp) => "Dir +",
         (Lang::Ru, LocKey::ActionLang) => "Язык",
         (Lang::En, LocKey::ActionLang) => "Lang",
-        (Lang::Ru, LocKey::ObjectTrace) => "Трассировка объектов",
-        (Lang::En, LocKey::ObjectTrace) => "Object trace",
         (Lang::Ru, LocKey::ActionPreview) => "3D товар",
         (Lang::En, LocKey::ActionPreview) => "3D item",
         (Lang::Ru, LocKey::FooterHint) => {
@@ -186,28 +183,6 @@ pub fn status_speed(lang: Lang, speed: &str) -> String {
     }
 }
 
-pub fn status_object_trace_run(lang: Lang) -> String {
-    match lang {
-        Lang::Ru => {
-            "Симуляция · трассировка объектов (консоль) · ускорение выкл".into()
-        }
-        Lang::En => "RUN · object trace (console) · acceleration off".into(),
-    }
-}
-
-pub fn status_object_trace_toggle(lang: Lang, on: bool) -> String {
-    match (lang, on) {
-        (Lang::Ru, true) => {
-            "Трассировка объектов: вкл (при Старте — лог scan/manipulate, без ускорения)".into()
-        }
-        (Lang::Ru, false) => "Трассировка объектов: выкл".into(),
-        (Lang::En, true) => {
-            "Object trace: on (Start logs scan/manipulate; no speed-up)".into()
-        }
-        (Lang::En, false) => "Object trace: off".into(),
-    }
-}
-
 /// Preview opened for the parcel picked in the scene.
 pub fn status_preview_open(lang: Lang, item: u64, shape: &str) -> String {
     match lang {
@@ -228,13 +203,6 @@ pub fn status_preview_no_item(lang: Lang) -> String {
     match lang {
         Lang::Ru => "Сначала кликните по товару в сцене (режим Курсор)".into(),
         Lang::En => "Click a parcel in the scene first (Hand tool)".into(),
-    }
-}
-
-pub fn status_speed_locked(lang: Lang) -> String {
-    match lang {
-        Lang::Ru => "В режиме трассировки только пауза и 1×".into(),
-        Lang::En => "Object-trace mode allows only pause and 1×".into(),
     }
 }
 
