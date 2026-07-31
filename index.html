@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ozonboxsort — аудит пропускной способности</title>
+<style>
+  :root{
+    --bg:#0f1420; --panel:#161d2e; --panel2:#1c2438; --line:#2a3450;
+    --ink:#e8ecf5; --dim:#96a0b8; --accent:#4a7dff; --ok:#3ecf8e;
+    --warn:#f5a524; --bad:#f5555d;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font:16px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  }
+  .wrap{max-width:1000px;margin:0 auto;padding:48px 24px 96px}
+  header{border-bottom:1px solid var(--line);padding-bottom:28px;margin-bottom:36px}
+  h1{margin:0 0 10px;font-size:30px;line-height:1.25;letter-spacing:-.02em}
+  .sub{color:var(--dim);font-size:15px}
+  h2{
+    margin:44px 0 14px;font-size:21px;letter-spacing:-.01em;
+    padding-bottom:8px;border-bottom:1px solid var(--line);
+  }
+  h3{margin:28px 0 10px;font-size:17px;color:#cfd7e8}
+  p{margin:12px 0}
+  code{
+    background:var(--panel2);padding:2px 6px;border-radius:4px;
+    font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    color:#b9c6e6;
+  }
+  pre{
+    background:var(--panel);border:1px solid var(--line);border-radius:8px;
+    padding:14px 16px;overflow-x:auto;
+    font:13px/1.6 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+    color:#b9c6e6;
+  }
+  table{border-collapse:collapse;width:100%;margin:16px 0;font-size:14.5px}
+  th,td{border:1px solid var(--line);padding:9px 12px;text-align:left;vertical-align:top}
+  th{background:var(--panel2);font-weight:600;color:#cfd7e8}
+  tr:nth-child(even) td{background:rgba(255,255,255,.015)}
+  .tag{
+    display:inline-block;padding:2px 9px;border-radius:999px;
+    font-size:12px;font-weight:600;letter-spacing:.02em;
+  }
+  .t-ok{background:rgba(62,207,142,.15);color:var(--ok)}
+  .t-warn{background:rgba(245,165,36,.15);color:var(--warn)}
+  .t-bad{background:rgba(245,85,93,.15);color:var(--bad)}
+  .t-dim{background:rgba(150,160,184,.15);color:var(--dim)}
+  .card{
+    background:var(--panel);border:1px solid var(--line);
+    border-radius:10px;padding:18px 20px;margin:18px 0;
+  }
+  .card.bad{border-left:3px solid var(--bad)}
+  .card.warn{border-left:3px solid var(--warn)}
+  .card.ok{border-left:3px solid var(--ok)}
+  .kpi{display:flex;flex-wrap:wrap;gap:14px;margin:22px 0}
+  .kpi div{
+    flex:1 1 190px;background:var(--panel);border:1px solid var(--line);
+    border-radius:10px;padding:16px 18px;
+  }
+  .kpi .n{font-size:27px;font-weight:700;letter-spacing:-.02em;line-height:1.1}
+  .kpi .l{color:var(--dim);font-size:13px;margin-top:6px}
+  .muted{color:var(--dim);font-size:14px}
+  footer{margin-top:56px;padding-top:22px;border-top:1px solid var(--line);
+    color:var(--dim);font-size:13.5px}
+  a{color:var(--accent)}
+  ul{padding-left:22px} li{margin:7px 0}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>ozonboxsort — почему прогон не выходит на 100 000 тов/ч</h1>
+  <div class="sub">
+    Аудит ветки <code>main</code> после реализации всех трёх шагов <code>ROAD_TO_100K</code>.
+    Сборка чистая, <strong>122 теста проходят</strong>, детерминизм по seed подтверждён,
+    площадь сходится точно (22 172 м², позонно ✓).
+  </div>
+</header>
+
+<div class="card bad">
+  <strong>Главный вывод.</strong> Все три шага плана реализованы и работают корректно.
+  Целевой поток не достигнут, но <strong>причина не в магистрали и не в капах</strong> —
+  они простаивают. Узкое место целиком в приёмном контуре: сериализованная разгрузка
+  машины и простой дока между машинами. Конструктивный потолок приёмки —
+  <strong>~35 тыс. тов/ч</strong>, то есть 35% цели. Дальнейшее расширение магистрали
+  не даст ничего.
+</div>
+
+<h2>1. Система голодает, а не забита</h2>
+
+<p>Пооперационные метрики (<code>bench --hours 1 --scale analytics --seed 1 --csv</code>,
+последняя минута) показывают, что ни один участок не перегружен:</p>
+
+<table>
+  <tr><th>Операция</th><th>Узлов</th><th>Поток, /ч</th><th>Блокировка</th><th>Груз</th></tr>
+  <tr><td>Source</td><td>8</td><td>10 020</td><td><span class="tag t-warn">8,0%</span></td><td>0</td></tr>
+  <tr><td>Depal</td><td>8</td><td>9 660</td><td>0,0%</td><td>0</td></tr>
+  <tr><td>Singul</td><td>10</td><td>6 840</td><td>0,0%</td><td>0</td></tr>
+  <tr><td>Scanner</td><td>10</td><td>6 780</td><td>0,4%</td><td>0</td></tr>
+  <tr><td>Sorter</td><td>10</td><td>5 940</td><td>0,0%</td><td>0</td></tr>
+  <tr><td>Sink (400 скатов)</td><td>400</td><td>7 260</td><td>0,0%</td><td>1 113</td></tr>
+  <tr><td><strong>Conveyor (band)</strong></td><td>4 778</td><td>761 700</td>
+      <td><span class="tag t-ok">0,0%</span></td><td>0</td></tr>
+</table>
+
+<ul>
+  <li><strong>Магистраль из 10 полос — 0% блокировки.</strong> Новая топология работает вхолостую.</li>
+  <li><strong><code>live</code> = 672</strong> при лимите 32 000 — занято 2%.</li>
+  <li><strong>Скаты держат 1 113</strong> при ёмкости 16 000 — занято 7%.</li>
+  <li><code>jammed</code> = 5–11 из 5 794 узлов и <strong>не растёт</strong> — заторов нет.</li>
+</ul>
+
+<h2>2. Настоящий потолок: приёмные доки</h2>
+
+<h3>2.1 Сериализация разгрузки</h3>
+<p>Выпуск товара идёт строго последовательно — палета за палетой, КТЯ за КТЯ:</p>
+<pre>на КТЯ:    t_open 5,5 с + 27 × (t_depal 5,0 / 27)   = 10,50 с  → 27 товаров
+на палету: t_unwrap 75 с + 20 КТЯ × 10,50 с         = 285,0 с  → 540 товаров
+на машину: 32 палеты × 285,0 с                      = 9 120 с  → 17 280 товаров</pre>
+<p>Отсюда пропуск дока <strong>6 821 тов/ч</strong>, восемь доков — <strong>54 568 тов/ч</strong>.</p>
+
+<h3>2.2 Простой дока между машинами</h3>
+<p>Очереди машин на входе <strong>нет</strong>: следующее прибытие ставится в расписание
+только после полного отъезда предыдущей машины, а прибытие, заставшее док занятым,
+не создаёт машину и не встаёт в очередь — оно просто переносится. Цикл дока строго
+последовательный:</p>
+<pre>подъезд 1,5 с + разгрузка 9 120 с + отъезд 1 с + ОЖИДАНИЕ exp(4 982 с) = 14 104 с = 3,92 ч</pre>
+
+<div class="kpi">
+  <div><div class="n">65%</div><div class="l">времени док реально разгружает</div></div>
+  <div><div class="n">35%</div><div class="l">простой «по построению»</div></div>
+  <div><div class="n">4 411</div><div class="l">тов/ч на док с учётом простоя</div></div>
+  <div><div class="n">~35 300</div><div class="l">тов/ч на 8 доков — потолок</div></div>
+</div>
+
+<div class="card warn">
+  <strong>Важная поправка к формулировке.</strong> Ранее это описывалось как «доки
+  перегружены, ρ = 1,83, очередь растёт неограниченно». Это <strong>неверно</strong>:
+  прибытия последовательные, очереди нет, и говорить о ρ в терминах теории массового
+  обслуживания здесь нельзя. Правильная модель — серийный цикл дока выше.
+</div>
+
+<h2>3. Осторожно: часовой прогон — это переходный процесс</h2>
+
+<div class="card bad">
+  <strong>Цифру 10 404 тов/ч нельзя цитировать как пропускную способность.</strong>
+  Первое прибытие на док — <code>exp(4 982 с)</code> (среднее 83 мин), поэтому за первый час
+  машина доезжает в среднем лишь до <strong>4 доков из 8</strong>, и разгрузка (2,53 ч)
+  не завершается ни на одном. В отчёте прямо стоит <code>trucks in=0</code>,
+  <code>in_trucks=1</code>. Это самая частая ошибка при чтении отчёта.
+</div>
+<p class="muted">Достоверная оценка требует прогона ≥ 12 ч с прогревом ≥ 4 ч.
+Расчётный ориентир установившегося режима — ~35 тыс./ч.</p>
+
+<h2>4. Экспериментальное подтверждение</h2>
+
+<p>Спецификация §1.1 предусматривает <strong>5–7 погрузчиков параллельно</strong>, §1.4 —
+<strong>5–6 ячеек депаллетизации</strong>. В модели же всё выполняется строго по одному.
+Проверено без единой правки кода, через <code>--params</code>
+(<code>t_unwrap</code> 75 → 12,5 с, <code>t_open</code> 5,5 → 0,92 с):</p>
+
+<table>
+  <tr><th>Показатель</th><th>База</th><th>С параллельной разгрузкой</th><th>Δ</th></tr>
+  <tr><td><code>sorted</code></td><td>10 404 /ч</td><td><strong>15 042 /ч</strong></td>
+      <td><span class="tag t-ok">×1,45</span></td></tr>
+  <tr><td><code>spawned</code></td><td>11 262 /ч</td><td>16 081 /ч</td><td>×1,43</td></tr>
+  <tr><td><code>Source</code> blocked</td><td>22,8%</td><td>27,9%</td>
+      <td><span class="tag t-warn">↑</span></td></tr>
+  <tr><td><code>live_end</code></td><td>672</td><td>855</td><td>×1,27</td></tr>
+</table>
+
+<p>Направление подтверждено. Две оговорки:</p>
+<ul>
+  <li><strong>×1,45 вместо расчётных ×2,18</strong> — оба прогона часовые, то есть переходные:
+      сравниваются темпы выгрузки нескольких недоразгруженных машин, а доки, куда машина
+      не доехала, разбавляют эффект.</li>
+  <li><strong><code>Source</code> блокируется сильнее</strong> — ускорив подачу, мы упираемся
+      в следующее ограничение. После правки профиль узких мест надо снимать заново.</li>
+</ul>
+<p class="muted">Арифметически параллельная разгрузка даёт 14 851 тов/ч на док
+(118,8 тыс./ч на 8 доков), то есть <em>одна эта правка снимает потолок выше цели</em> —
+но простой дока (§2.2) вернёт систему к ~54 тыс./ч, поэтому нужны обе правки.</p>
+
+<h2>5. Побочная находка: сломаны все 10 разворотов магистрали</h2>
+
+<p>Валидатор печатал только счётчик <code>warnings=21</code> без расшифровки. После вывода
+самих предупреждений выяснилось, что 20 из них — <strong>систематический дефект</strong>,
+а не случайный мусор: недостижим <strong>каждый</strong> <code>ConveyorTeeSplit</code>
+и <strong>ни один</strong> <code>ConveyorTeeMerge</code>.</p>
+
+<pre>MERGE (9, 382) Rot(2):  вход S,N   выход W→E  ⇒ отдаёт на восток, в x=10   ✔
+SPLIT (10,382) Rot(2):  вход W→E              ⇒ ждёт с востока, из x=11    ✘</pre>
+
+<p>Merge подаёт в split <strong>с запада</strong>, а split при <code>Rot(2)</code> принимает
+<strong>с востока</strong>: разворот развёрнут на 180°, поток вернуться на встречную полосу
+не может.</p>
+
+<div class="card ok">
+  <strong>Цена сейчас — нулевая.</strong> Полосы band достижимы, а при загрузке магистрали
+  0% возвратные ветки просто не нужны. Дефект станет значимым <em>после</em> исправления
+  приёмки, когда <code>next_toward_free</code> начнёт искать обходные пути.
+</div>
+
+<h2>6. Что ещё не видно в отчёте</h2>
+<ul>
+  <li><strong><code>truck_queue</code> считает только исходящие машины</strong>
+      (<code>count_outbound_queue</code>) — входящая перегрузка невидима в отчёте и CSV
+      в принципе.</li>
+  <li><strong><code>t_unload</code> = 2 400 с (40 мин) — фактически мёртвый параметр.</strong>
+      Он соответствует спецификации §1.1 и планирует отъезд, но сериализованная цепочка
+      выгрузки живёт дольше, и обработчик отъезда просто переносит событие, пока кузов
+      не опустеет.</li>
+</ul>
+
+<h2>7. План правок</h2>
+<table>
+  <tr><th>#</th><th>Правка</th><th>Эффект</th></tr>
+  <tr><td>1</td><td><strong>Параллелизм разгрузки</strong> — <code>n_unload_lines</code> (5–7)
+      и <code>n_depal_cells</code> (5–6) на док</td>
+      <td>Пропуск дока 6,8 → ~15 тыс./ч <span class="tag t-ok">проверено</span></td></tr>
+  <tr><td>2</td><td><strong>Убрать простой дока</strong> — независимый пуассоновский поток
+      прибытий с очередью во дворе</td><td>Снимает 35% конструктивного простоя</td></tr>
+  <tr><td>3</td><td><code>t_unwrap</code> вне критического пути (на буфере приёмки, не на доке)</td>
+      <td>−40 мин из времени занятия дока</td></tr>
+  <tr><td>4</td><td>Считать очередь <em>входящих</em> машин</td>
+      <td>Перегрузка приёмки станет видна</td></tr>
+  <tr><td>5</td><td>Сверить итог с <code>t_unload</code> (40 мин)</td>
+      <td>Согласование со спецификацией</td></tr>
+  <tr><td>6</td><td>Починить развороты магистрали (§5)</td>
+      <td>Нужно до выхода на высокий поток</td></tr>
+</table>
+<p class="muted">Критерий приёмки: верхняя строка блока <code>bottlenecks</code> должна
+сместиться с <code>Source</code> на <code>DockOUT</code>/<code>ShipBuf</code>. Прогон —
+не короче 12 ч.</p>
+
+<h2>8. Что это значит для сдачи</h2>
+<ul>
+  <li><span class="tag t-bad">не заявлять</span> <strong>100 000 тов/ч в симуляции.</strong>
+      Конструктивный потолок приёмки ~35 тыс./ч.</li>
+  <li><span class="tag t-bad">не цитировать</span> <strong>10,4 тыс./ч как результат</strong> —
+      это переходный процесс (§3).</li>
+  <li><span class="tag t-ok">в силе</span> <strong>аналитическое обоснование 100 000 тов/ч.</strong>
+      Зал (10 сортеров × 10 тыс./ч), 400 скатов и 24 ворот полноразмерны, ворота дают
+      ρ ≈ 103%. Дефект — в модели приёмки, а не в концепции центра.</li>
+  <li><strong>Честная формулировка:</strong> «аналитическая модель обоснована на 100 000 тов/ч;
+      имитационная модель воспроизводит сортировочный зал полностью, приёмный контур
+      сейчас ограничивает прогон ~35 тыс./ч — причина локализована, подтверждена
+      экспериментом и вынесена в план».</li>
+  <li>Заявленные в <code>ROAD_TO_100K</code> §4.6 «99,6 тыс./ч практических» и критерий
+      приёмки §4.8.3 (<code>sorted ≥ 95 000/ч</code>) <strong>сейчас недостижимы</strong> —
+      это стоит знать до защиты.</li>
+</ul>
+
+<footer>
+  Аудит ветки <code>main</code> (коммит <code>80832e4</code>), демо-карта
+  <code>demo_islands_shipyard</code>, seed 1.<br>
+  Проверено: сборка чистая · 122 теста зелёные · детерминизм по seed подтверждён ·
+  площадь 22 172 м² сходится позонно.<br>
+  Прогоны 12 ч (база и параллельная разгрузка) на момент публикации не завершены —
+  цифры установившегося режима будут уточнены.<br>
+  Подробности и арифметика: <code>doc/DOCK_CEILING.md</code>.
+</footer>
+
+</div>
+</body>
+</html>
