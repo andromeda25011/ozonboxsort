@@ -11,3 +11,15 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 3
+
+# Browser bundle. Plain `--release` keeps debug symbols, which put the wasm at
+# ~96 MB — far too heavy to fetch over the network. Optimising for size and
+# stripping symbols brings it down by roughly an order of magnitude; panics still
+# abort loudly in the console, they just lose the unwinding machinery.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"

@@ -7,3 +7,5 @@ src/libobj/target
 .DS_Store
 gui_err.txt
 gui_out.txt
+# Browser bundle produced by web/build.sh (wasm + generated glue + copied assets).
+web/dist/

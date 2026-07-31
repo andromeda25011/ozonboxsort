@@ -3,6 +3,8 @@
 //! Sim `time` is continuous seconds from shift start. The calendar maps it to
 //! **Day / Hour / Minute / Second** (24 h days). Day 1 begins at `t = 0` → 00:00:00.
 
+#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
+
 use serde::{Deserialize, Serialize};
 
 pub const SECONDS_PER_MINUTE: f64 = 60.0;

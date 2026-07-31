@@ -2,6 +2,9 @@
 
 mod assets;
 mod build;
+/// Headless bench + argument parsing. Native only: the browser build is the GUI
+/// and has neither argv nor a filesystem to write CSV/JSON reports to.
+#[cfg(not(target_arch = "wasm32"))]
 mod cli;
 mod map;
 mod sim;
@@ -22,6 +25,21 @@ pub enum AppMode {
 }
 
 fn main() {
+    // WASM has no argv and no headless bench to run: the browser build is the GUI,
+    // full stop. Going through `parse_args` there would work only by accident (an
+    // empty argv happens to mean "gui"), so say it outright.
+    #[cfg(target_arch = "wasm32")]
+    {
+        run_gui();
+        return;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    run_native();
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn run_native() {
     let raw: Vec<String> = std::env::args().skip(1).collect();
     let action = match cli::parse_args(&raw) {
         Ok(a) => a,
@@ -75,7 +93,6 @@ fn run_gui() {
         .insert_resource(ui::PreviewRequest::default())
         .insert_resource(AppMode::Build)
         .insert_resource(ui::Lang::Ru)
-        .insert_resource(ui::ObjectTraceMode::default())
         .insert_resource(EditorState::default())
         .insert_resource(MapRes(demo_map()))
         .insert_resource(ParamsRes(SimParams::default()))
@@ -109,11 +126,9 @@ fn run_gui() {
                 ui::hand_clicks,
                 ui::action_clicks,
                 ui::speed_clicks,
-                ui::object_trace_clicks,
                 ui::style_buttons,
                 ui::refresh_palette_selection,
                 ui::refresh_speed_selection,
-                ui::refresh_object_trace_label,
                 ui::refresh_mode_chrome,
                 ui::refresh_localized,
                 ui::tweak_params,
@@ -168,12 +183,18 @@ fn sim_tick(time: Res<Time>, mut sim: ResMut<SimRes>, mut snap: ResMut<SnapCache
     snap.0 = sim.0.snapshot();
 }
 
+/// Refreshes the shipped `maps/demo.ron` so the file on disk stays in sync with
+/// the layout code. No-op under WASM, which has no filesystem to write to.
 fn save_demo_map_if_missing(map: Res<MapRes>) {
-    let dir = build::maps_dir();
-    let _ = std::fs::create_dir_all(&dir);
-    let path = dir.join("demo.ron");
-    // Always refresh shipped demo so layout stays in sync with code.
-    if let Err(e) = map.0.to_document().save_ron(&path) {
-        eprintln!("demo map save: {e}");
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let dir = build::maps_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("demo.ron");
+        if let Err(e) = map.0.to_document().save_ron(&path) {
+            eprintln!("demo map save: {e}");
+        }
     }
+    #[cfg(target_arch = "wasm32")]
+    let _ = map;
 }

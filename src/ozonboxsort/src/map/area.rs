@@ -6,6 +6,12 @@
 //!
 //! Scale assumption: one M-cell = 1×1 m (see `doc/sprite.md`: «тайл = 1×1 м», M ≈ 950 мм).
 //! An L tile is 2×2 cells = 4 m²; S and M are 1 m².
+//!
+//! Only the native bench report prints these numbers, so under WASM the module
+//! compiles unused. It is kept in the build rather than `#[cfg]`-ed out so the
+//! analytical cross-check (`area_model.rs`) has its counterpart on every target.
+
+#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
 use crate::map::{Map, TileKind};
 

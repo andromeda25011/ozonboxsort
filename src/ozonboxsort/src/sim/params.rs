@@ -4,6 +4,8 @@
 //! (same topology and ratios, fewer parcels) so the Bevy UI stays responsive.
 //! Use [`SimParams::analytics`] for full 100k/h headless runs.
 
+#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
+
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 

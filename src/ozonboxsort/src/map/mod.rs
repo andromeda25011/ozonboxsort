@@ -9,6 +9,10 @@ pub mod area_model;
 pub use ports::{Dir, build_adjacency};
 pub use validate::validate_map;
 pub use demo::demo_map;
+// Area reporting is consumed by the bench report, which is native-only; the
+// module itself stays compiled under WASM so the analytical cross-check keeps
+// building (and its test keeps running) on every target.
+#[cfg_attr(target_arch = "wasm32", allow(unused_imports))]
 pub use area::AreaReport;
 
 use serde::{Deserialize, Serialize};

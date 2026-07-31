@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Builds the browser (WASM) bundle into web/dist.
+#
+# Output: web/dist/{index.html, ozonboxsort.js, ozonboxsort_bg.wasm, assets/}
+# Serve it over HTTP — opening index.html via file:// fails the module fetch.
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+root="$(cd "$here/.." && pwd)"
+dist="$here/dist"
+
+# wasm-bindgen-cli must match the wasm-bindgen crate version in Cargo.lock,
+# otherwise the generated glue and the wasm disagree about the ABI.
+want="$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/[",]/,""); print $3; exit}' "$root/Cargo.lock")"
+if ! command -v wasm-bindgen >/dev/null 2>&1; then
+  echo "wasm-bindgen not found. Install the matching version:" >&2
+  echo "  cargo install wasm-bindgen-cli --version $want" >&2
+  exit 1
+fi
+have="$(wasm-bindgen --version | awk '{print $2}')"
+if [ "$have" != "$want" ]; then
+  echo "wasm-bindgen $have installed, but Cargo.lock pins $want." >&2
+  echo "  cargo install wasm-bindgen-cli --version $want" >&2
+  exit 1
+fi
+
+profile="${1:-web}"
+case "$profile" in
+  # Size-optimised, symbols stripped — see [profile.web] in the root Cargo.toml.
+  web)     cargo_flags=(--profile web); target_dir="web"     ;;
+  release) cargo_flags=(--release);     target_dir="release" ;;
+  debug)   cargo_flags=();              target_dir="debug"   ;;
+  *) echo "usage: $0 [web|release|debug]" >&2; exit 2 ;;
+esac
+
+echo "==> cargo build --target wasm32-unknown-unknown ($profile)"
+cargo build -p ozonboxsort --target wasm32-unknown-unknown "${cargo_flags[@]}"
+
+echo "==> wasm-bindgen"
+rm -rf "$dist"
+mkdir -p "$dist"
+wasm-bindgen \
+  --target web \
+  --no-typescript \
+  --out-dir "$dist" \
+  --out-name ozonboxsort \
+  "$root/target/wasm32-unknown-unknown/$target_dir/ozonboxsort.wasm"
+
+echo "==> assets + page"
+cp "$here/index.html" "$dist/index.html"
+# Bevy fetches assets relative to the page (see assets::assets_path under wasm32).
+cp -r "$root/src/assets" "$dist/assets"
+
+size="$(du -h "$dist/ozonboxsort_bg.wasm" | cut -f1)"
+gz="$(gzip -9 -c "$dist/ozonboxsort_bg.wasm" | wc -c | awk '{printf "%.0fM", $1/1048576}')"
+echo
+echo "Bundle ready: $dist"
+echo "  wasm $size on disk, ~$gz over the wire (serve it with gzip/brotli on)."
+echo "Serve it, e.g.:  python3 -m http.server -d $dist 8080"
+echo
+echo "Note: python's http.server does NOT gzip. For a realistic first-load time"
+echo "use a server with compression enabled (nginx, caddy, most static hosts)."

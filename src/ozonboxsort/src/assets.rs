@@ -136,9 +136,21 @@ pub fn placeholder_color(kind: TileKind) -> Color {
     }
 }
 
+/// Where Bevy should look for assets.
+///
+/// Native: an absolute path into the source tree, so `cargo run` works from any
+/// working directory. WASM: a URL path relative to the page — the browser fetches
+/// assets over HTTP and an absolute host path would 404.
 pub fn assets_path() -> String {
-    let mut path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    path.pop(); // src/
-    path.push("assets");
-    path.to_string_lossy().into_owned()
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        path.pop(); // src/
+        path.push("assets");
+        path.to_string_lossy().into_owned()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        "assets".to_string()
+    }
 }
