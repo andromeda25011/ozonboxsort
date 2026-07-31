@@ -71,7 +71,7 @@ rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.126
 
 # сборка бандла в web/dist
-./web/build.sh              # release
+./web/build.sh              # профиль web: оптимизация по размеру
 ./web/build.sh debug        # быстрее собирается, крупнее и медленнее работает
 
 # запуск: только по HTTP, file:// не сработает (ES-модуль не загрузится)
@@ -92,10 +92,34 @@ python3 -m http.server -d web/dist 8080
 - **карта не сохраняется на диск**: `maps/demo.ron` обновляется только в нативной
   сборке, файловой системы в браузере нет;
 - **рендер**: Bevy 0.17 использует WebGPU, при его отсутствии — WebGL2. Страница
-  проверяет поддержку до загрузки ~30 МБ wasm и говорит прямо, если рисовать нечем.
+  проверяет поддержку до загрузки wasm и говорит прямо, если рисовать нечем;
+- **canvas** создаёт страница (`#ozonboxsort-canvas`), Bevy к нему привязывается и
+  тянется за размером окна (`fit_canvas_to_parent`).
 
 Быстрая проверка компиляции без сборки бандла:
 `cargo check -p ozonboxsort --target wasm32-unknown-unknown`.
+
+#### Публикация демо
+
+`web/dist` — это статика целиком, ей не нужен бэкенд. Кладётся на любой статический
+хостинг: GitHub Pages, Netlify, Cloudflare Pages, S3, nginx.
+
+Единственное, что важно настроить, — **сжатие**: `.wasm` весит ~52 МБ на диске, но
+gzip ужимает его до ~10 МБ. Хостинги обычно включают его сами; если раздаёте своим
+nginx, проверьте, что `application/wasm` попал в `gzip_types`, иначе пользователь
+скачает все 52 МБ.
+
+Пример для GitHub Pages (ветка `gh-pages`):
+
+```bash
+./web/build.sh
+git worktree add /tmp/gh-pages gh-pages   # или: git checkout --orphan gh-pages
+cp -r web/dist/* /tmp/gh-pages/
+cd /tmp/gh-pages && git add -A && git commit -m "deploy demo" && git push origin gh-pages
+```
+
+Отдельного шага для ассетов не нужно: `build.sh` уже копирует `src/assets` внутрь
+`web/dist/assets`, откуда страница их и запрашивает.
 
 ### Headless bench (пропускная способность без окна)
 

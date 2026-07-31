@@ -75,7 +75,20 @@ fn run_gui() {
                 .set(WindowPlugin {
                     primary_window: Some(Window {
                         title: "ozonboxsort — sorting center".into(),
+                        // Native: a fixed starting window. Browser: bind to the
+                        // canvas the page already lays out, and track its size —
+                        // otherwise Bevy appends a canvas of its own at the end of
+                        // <body>, unstyled and stuck at the hardcoded resolution.
+                        #[cfg(not(target_arch = "wasm32"))]
                         resolution: (1520, 920).into(),
+                        #[cfg(target_arch = "wasm32")]
+                        canvas: Some("#ozonboxsort-canvas".into()),
+                        #[cfg(target_arch = "wasm32")]
+                        fit_canvas_to_parent: true,
+                        // Let the browser keep its own shortcuts (F5, Ctrl+W…)
+                        // instead of swallowing them into the app.
+                        #[cfg(target_arch = "wasm32")]
+                        prevent_default_event_handling: false,
                         ..default()
                     }),
                     ..default()
