@@ -441,7 +441,16 @@ pub struct SimWorld {
     rng: SmallRng,
     sinks_by_dir: HashMap<u16, NodeId>,
     /// Logical direction 0..num_directions → physical Sink (chute).
-    dir_to_sink: HashMap<u16, NodeId>,
+    /// Logical direction → the chutes serving it.
+    ///
+    /// A direction is not "one chute": the organisers describe one *box* per
+    /// direction, with many boxes to a direction, a pallet as an averaged
+    /// direction and a gate as a macro-direction (Q&A [38:00], [65:49]). So a
+    /// heavy direction can be given a group of chutes, which is what lets the
+    /// demand distribution keep its real 80/20 shape — previously `dir_pareto`
+    /// had to be flattened to 0.65 because the hottest direction would have
+    /// drawn 22.5k items/h onto one indivisible chute.
+    dir_to_sinks: HashMap<u16, Vec<NodeId>>,
     /// Outbound trucks that arrived while their gate was busy (§6.1).
     ///
     /// The gate metric the spec cares about is the *queue* of trucks, and it was
@@ -540,7 +549,7 @@ impl Default for SimWorld {
             next_seq: 1,
             rng: SmallRng::seed_from_u64(42),
             sinks_by_dir: HashMap::new(),
-            dir_to_sink: HashMap::new(),
+            dir_to_sinks: HashMap::new(),
             gate_waiting: HashMap::new(),
             sink_to_sorter: HashMap::new(),
             chute_sinks: Vec::new(),
@@ -843,27 +852,71 @@ impl SimWorld {
         self.schedule(self.time + HISTORY_INTERVAL, EventKind::SampleHistory);
     }
 
-    /// Map each logical direction to its dedicated Sink (`sink_dir` == direction).
+    /// Assign chutes to directions, giving busy directions more than one.
+    ///
+    /// Each chute names a direction in `sink_dir`, so the base assignment is one
+    /// to one. Spare chutes — and any chute whose direction is duplicated on the
+    /// map — accumulate into groups, and a parcel then picks whichever member of
+    /// its group can currently take it. That is what makes a real 80/20 demand
+    /// split workable: the top direction needs roughly ten times the chute
+    /// capacity of the median one, and no single chute can absorb that.
     fn build_dir_to_sink_map(&mut self) {
-        self.dir_to_sink.clear();
+        self.dir_to_sinks.clear();
         for &id in &self.chute_sinks {
             if let Some(n) = self.nodes.get(&id) {
-                self.dir_to_sink.insert(n.sink_dir, id);
+                self.dir_to_sinks.entry(n.sink_dir).or_default().push(id);
             }
         }
-        // Fallback band only if map has fewer sinks than directions.
+
         let n_dirs = self.params.num_directions.max(1) as usize;
-        let n_chutes = self.chute_count().max(1);
-        if self.dir_to_sink.len() < n_dirs && n_chutes > 0 {
-            for d in 0..n_dirs {
-                let d = d as u16;
-                if self.dir_to_sink.contains_key(&d) {
-                    continue;
-                }
-                let idx = ((d as usize) * n_chutes) / n_dirs.max(1);
-                let sink = self.chute_sinks[idx.min(n_chutes - 1)];
-                self.dir_to_sink.insert(d, sink);
+        let n_chutes = self.chute_count();
+        if n_chutes == 0 {
+            return;
+        }
+
+        // Directions the map never named. Spread them over the chutes in order,
+        // so every direction has somewhere to go even on a hand-drawn map.
+        for d in 0..n_dirs {
+            let d = d as u16;
+            if self.dir_to_sinks.contains_key(&d) {
+                continue;
             }
+            let idx = ((d as usize) * n_chutes) / n_dirs.max(1);
+            let sink = self.chute_sinks[idx.min(n_chutes - 1)];
+            self.dir_to_sinks.entry(d).or_default().push(sink);
+        }
+
+        // Share out whatever is left over by demand. A direction's weight is its
+        // Pareto rank weight, so the head of the distribution collects the spare
+        // chutes and the tail keeps its single one.
+        let assigned: usize = self.dir_to_sinks.values().map(|v| v.len()).sum();
+        if assigned >= n_chutes {
+            return;
+        }
+        let alpha = self.params.dir_pareto.max(0.01);
+        let mut spare: Vec<NodeId> = self
+            .chute_sinks
+            .iter()
+            .filter(|id| {
+                !self
+                    .dir_to_sinks
+                    .values()
+                    .any(|v| v.contains(id))
+            })
+            .copied()
+            .collect();
+        // Hottest direction first; ties broken by index so runs stay reproducible.
+        let mut order: Vec<u16> = (0..n_dirs as u16).collect();
+        order.sort_by(|a, b| {
+            let wa = (*a as f32 + 1.0).powf(-alpha);
+            let wb = (*b as f32 + 1.0).powf(-alpha);
+            wb.partial_cmp(&wa).unwrap_or(std::cmp::Ordering::Equal).then(a.cmp(b))
+        });
+        let mut i = 0;
+        while let Some(sink) = spare.pop() {
+            let dir = order[i % order.len()];
+            self.dir_to_sinks.entry(dir).or_default().push(sink);
+            i += 1;
         }
     }
 
@@ -913,8 +966,26 @@ impl SimWorld {
         }
     }
 
+    /// A chute for `dir` — one that can take a parcel now, if the group has one.
+    ///
+    /// With several chutes to a direction the choice matters: picking a full one
+    /// while a sibling stands empty would send the parcel round the sorter for
+    /// no reason. Falls back to the first member so callers that only need
+    /// *some* chute for the direction (routing, reporting) still get an answer.
     pub fn sink_for_dir(&self, dir: u16) -> Option<NodeId> {
-        self.dir_to_sink.get(&dir).copied().or_else(|| {
+        if let Some(group) = self.dir_to_sinks.get(&dir) {
+            if let Some(open) = group
+                .iter()
+                .copied()
+                .find(|s| self.can_accept_parcel_at_chute(*s))
+            {
+                return Some(open);
+            }
+            if let Some(first) = group.first().copied() {
+                return Some(first);
+            }
+        }
+        None.or_else(|| {
             if self.chute_sinks.is_empty() {
                 None
             } else {

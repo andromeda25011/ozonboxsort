@@ -822,10 +822,16 @@ pub fn run_bench(mut args: BenchArgs) -> Result<(), String> {
         );
         let d = world.ops_diag();
         println!(
-            "ops            tare={} kty_stage={}/{} in_trucks={} cargo_left={} conv_down={}",
+            // `pal_buf` gates unloading: a full pallet buffer stops inbound
+            // trucks releasing, which looks like starvation everywhere upstream
+            // while the hall itself sits empty. Without it on this line that
+            // failure mode is invisible.
+            "ops            tare={} kty_stage={}/{} pal_buf={}/{} in_trucks={} cargo_left={} conv_down={}",
             d.tare_pool,
             d.kty_stage,
             d.kty_stage_cap,
+            d.pallet_buffer,
+            params.cap_pallet_buffer,
             d.inbound_trucks,
             d.inbound_cargo,
             d.conv_down

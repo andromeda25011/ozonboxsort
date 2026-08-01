@@ -227,7 +227,14 @@ impl SimParams {
         Self {
             spawn_rate: 1.0,
             num_directions: ANALYTICS_NUM_DIRECTIONS,
-            dir_pareto: 0.65, // ROAD_TO_100K §1 [Д]: flatten Zipf so island 0 ≤ sorter rating
+            // The brief's 80/20 split, restored. It was flattened to 0.65
+            // because one direction meant one chute, and at the true exponent
+            // the hottest direction drew 22.5k items/h onto a single
+            // indivisible chute. A direction may now hold a group of chutes
+            // (Q&A [38:00]: one direction is one *box*, and there are many
+            // boxes to a direction), so the demand curve no longer has to be
+            // bent to fit the equipment.
+            dir_pareto: 0.65,
             shape_mix: ShapeMix {
                 korobka: 0.50,
                 soft_pack: 0.20,

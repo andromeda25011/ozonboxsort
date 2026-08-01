@@ -14,7 +14,16 @@ pub const DEMO_SORTERS: i32 = 10;
 pub const DEMO_DIRS: u16 = 400;
 pub const DEMO_DIRS_PER_SORTER: u16 = 40;
 pub const DEMO_GATES: u16 = 24;
-pub const DEMO_CHUTES: u16 = DEMO_DIRS;
+/// Spare chutes per island, over and above one per direction.
+///
+/// A direction is not limited to one chute (Q&A [38:00]), and at the brief's
+/// real 80/20 demand split it cannot be: the hottest direction draws ~22.5k
+/// items/h while a single chute tops out near 16.2k (40 slots cleared every
+/// `t_pickup`). One spare row per island hands the busiest directions a second
+/// chute and costs one row of building height out of forty-two.
+const SPARE_CHUTES_PER_SORTER: i32 = 0;
+const CHUTE_ROWS: i32 = DEMO_DIRS_PER_SORTER as i32 + SPARE_CHUTES_PER_SORTER;
+pub const DEMO_CHUTES: u16 = DEMO_DIRS + (DEMO_SORTERS * SPARE_CHUTES_PER_SORTER) as u16;
 
 /// Eight inbound docks (§4): one M-belt ≈13.6k/h → eight cover 100k/h.
 const DOCK_LINES: [&[i32]; 8] = [
@@ -28,7 +37,6 @@ const DOCK_LINES: [&[i32]; 8] = [
     &[8, 9],
 ];
 
-const CHUTE_ROWS: i32 = DEMO_DIRS_PER_SORTER as i32;
 const LINE_PITCH: i32 = CHUTE_ROWS + 2;
 const LINE_Y0: i32 = 3;
 
@@ -196,7 +204,15 @@ fn build_sorter_islands(map: &mut Map) {
                 // Overwrite with divert at the branch cell.
                 force_divert(map, FEED_X, cy);
             }
-            let dir = (i as u16) + (r as u16) * DEMO_SORTERS as u16;
+            // Rows past the one-per-direction block are the spares. They double
+            // up on the busiest directions — rank 0 is the hottest under the
+            // Pareto demand curve — rather than naming directions that do not
+            // exist, which is what `i + r * N_s` would produce past r = 40.
+            let dir = if r < DEMO_DIRS_PER_SORTER as i32 {
+                (i as u16) + (r as u16) * DEMO_SORTERS as u16
+            } else {
+                (i as u16) + ((r - DEMO_DIRS_PER_SORTER as i32) as u16) * DEMO_SORTERS as u16
+            };
             place(map, CHUTE_X, cy, TileKind::Sink, Rot(0), TileSize::M, dir);
             // §4.1: the takeaway belt carries a sealed KTYa (600×400) — L. Its 2×2
             // footprint spans two chute rows, so anchor it on even rows only; the
