@@ -418,6 +418,41 @@ pub fn camera_pan_zoom(
         }
     }
 
+    // Jump to a zone, readable. The hall is a 49x482 corridor: sorting occupies
+    // rows 3..420 and the 24 outbound gates sit past it at 425..471, so framing
+    // the whole map puts a cell at ~2 px and the gates cannot be made out at all.
+    // F1/F2/F3 fly to intake, sorting and dispatch at a zoom where tiles read.
+    let jump = if keys.just_pressed(KeyCode::F1) {
+        Some(TileKind::DockIn)
+    } else if keys.just_pressed(KeyCode::F2) {
+        Some(TileKind::Sorter)
+    } else if keys.just_pressed(KeyCode::F3) {
+        Some(TileKind::DockOut)
+    } else {
+        None
+    };
+    if let Some(kind) = jump {
+        let cells: Vec<_> = map.0.tiles().filter(|t| t.kind == kind).collect();
+        if !cells.is_empty() {
+            let (sx, sy) = cells.iter().fold((0.0f32, 0.0f32), |acc, t| {
+                let (x, y) = t.pos.world_center();
+                (acc.0 + x, acc.1 + y)
+            });
+            let n = cells.len() as f32;
+            let span_y = {
+                let ys: Vec<i32> = cells.iter().map(|t| t.pos.y).collect();
+                (ys.iter().max().unwrap() - ys.iter().min().unwrap()).max(1) as f32
+            };
+            tf.translation.x = sx / n;
+            tf.translation.y = sy / n;
+            if let Projection::Orthographic(ortho) = projection.as_mut() {
+                // Fit the zone's own vertical span, not the whole building.
+                let want = (span_y * TILE_PX * 1.3) / vh.max(1.0);
+                ortho.scale = want.clamp(0.5, max_zoom);
+            }
+        }
+    }
+
     // Zoom must go through OrthographicProjection.scale — scaling the
     // camera Transform makes sprites vanish past a threshold.
     tf.scale = Vec3::ONE;

@@ -89,10 +89,10 @@ pub fn t(lang: Lang, key: LocKey) -> &'static str {
         (Lang::Ru, LocKey::ActionPreview) => "3D товар",
         (Lang::En, LocKey::ActionPreview) => "3D item",
         (Lang::Ru, LocKey::FooterHint) => {
-            "ЛКМ поставить · ПКМ стереть · R поворот · [ ] направл. · Колёсико зум · F вся карта · WASD/стрелки панорама · Пробел пауза · Tab скорость · , . спавн · − = направления"
+            "ЛКМ поставить · ПКМ стереть · R поворот · [ ] направл. · Колёсико зум · F вся карта · F1 приёмка F2 сортировка F3 ворота · WASD/стрелки панорама · Пробел пауза · Tab скорость · , . спавн · − = направления"
         }
         (Lang::En, LocKey::FooterHint) => {
-            "LMB place · RMB erase · R rotate · [ ] dir · Wheel zoom · F fit map · WASD/arrows pan · Space pause · Tab speed · , . spawn · − = directions"
+            "LMB place · RMB erase · R rotate · [ ] dir · Wheel zoom · F fit map · F1 intake F2 sorting F3 gates · WASD/arrows pan · Space pause · Tab speed · , . spawn · − = directions"
         }
     }
 }

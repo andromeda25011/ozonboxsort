@@ -199,6 +199,13 @@ fn setup_camera(mut commands: Commands, map: Res<MapRes>, windows: Query<&Window
 
     commands.spawn((
         Camera2d,
+        // Pin the HUD to this camera. Bevy routes UI to the camera carrying
+        // `IsDefaultUiCamera`, or failing that to the one with the highest
+        // `order` — and the 3D preview overlay spawns at `order: 1`. Without the
+        // marker, arming the preview moved the entire HUD onto that camera and
+        // into its small corner viewport, which is what made the controls
+        // unusable the moment the button was pressed.
+        bevy::ui::IsDefaultUiCamera,
         Projection::Orthographic(OrthographicProjection {
             scale,
             ..OrthographicProjection::default_2d()

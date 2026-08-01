@@ -91,7 +91,12 @@ pub fn conveyor_tee_image<'a>(
 pub fn conveyor_sprite_kind(kind: TileKind) -> Option<usize> {
     match kind {
         TileKind::ConveyorStraight => Some(KIND_STRAIGHT),
-        TileKind::ConveyorTurn | TileKind::ConveyorTurnCw => Some(KIND_TURN),
+        TileKind::ConveyorTurn => Some(KIND_TURN),
+        // No clockwise corner art exists. Reusing the CCW sheet — flipped or not
+        // — drew the belt bending the wrong way, which reads as a mistake on the
+        // map. Falling through to the placeholder colour is honest: the tile is
+        // real and carries flow, the picture for it simply has not been drawn.
+        TileKind::ConveyorTurnCw => None,
         _ => None,
     }
 }
