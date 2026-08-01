@@ -6,6 +6,7 @@ pub mod demo;
 pub mod area;
 pub mod area_model;
 pub mod economics;
+pub mod gltf;
 
 pub use ports::{Dir, build_adjacency};
 pub use validate::validate_map;

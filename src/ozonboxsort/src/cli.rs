@@ -64,6 +64,8 @@ pub struct BenchArgs {
     pub csv: Option<PathBuf>,
     /// If set, write the final JSON summary object to this file.
     pub json_out: Option<PathBuf>,
+    /// If set, write the layout as a glTF 2.0 model and exit.
+    pub gltf_out: Option<PathBuf>,
 }
 
 impl Default for BenchArgs {
@@ -89,6 +91,7 @@ impl Default for BenchArgs {
             verbose: false,
             csv: None,
             json_out: None,
+            gltf_out: None,
         }
     }
 }
@@ -126,6 +129,8 @@ OTHER:
                     aggregated at 1min / 1h / 12h / 24h intervals
   --json            Print final report as one JSON object (stdout)
   --json-out <PATH> Write the final JSON summary object to a file
+  --gltf <PATH>     Write the layout as a glTF 2.0 model and exit (open in
+                    Blender / three.js / any model viewer)
   --quiet           No progress lines (final report only)
   --verbose         Extra ops diagnostics each progress tick
 
@@ -214,6 +219,9 @@ fn parse_bench(args: &[String]) -> Result<BenchArgs, String> {
             }
             "--map" => {
                 out.map_path = Some(PathBuf::from(next_str(args, &mut i, a)?));
+            }
+            "--gltf" => {
+                out.gltf_out = Some(PathBuf::from(next_str(args, &mut i, a)?));
             }
             "--params" => {
                 out.params_path = Some(PathBuf::from(next_str(args, &mut i, a)?));
@@ -490,6 +498,22 @@ pub fn run_bench(mut args: BenchArgs) -> Result<(), String> {
             "params ({}) written to {} — edit and rerun with `bench --params {}`",
             args.scale.label(),
             path.display(),
+            path.display()
+        );
+        return Ok(());
+    }
+
+    // --gltf: write the layout as a 3D model and exit. Independent of any run,
+    // so it does not wait for a simulation it does not use.
+    if let Some(path) = &args.gltf_out {
+        let map = load_map(args.map_path.as_ref())?;
+        let doc = crate::map::gltf::export_gltf(&map);
+        std::fs::write(path, doc).map_err(|e| format!("write {}: {e}", path.display()))?;
+        println!(
+            "glTF ({} tiles, {}x{} cells) written to {}",
+            map.tiles().count(),
+            map.bounds.width,
+            map.bounds.height,
             path.display()
         );
         return Ok(());
