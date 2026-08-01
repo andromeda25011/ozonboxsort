@@ -384,6 +384,7 @@ pub fn op_flow_order(kind: TileKind) -> u8 {
         TileKind::ManualSort => 12,
         TileKind::ConveyorStraight
             | TileKind::ConveyorTurn
+            | TileKind::ConveyorTurnCw
             | TileKind::ConveyorTee
             | TileKind::ConveyorTeeMerge
             | TileKind::ConveyorTeeSplit => 13,
@@ -1513,11 +1514,18 @@ impl SimWorld {
             if truck.phase != TruckPhase::Departing {
                 let cargo_left = truck.cargo;
                 if cargo_left > 0 {
-                    // Keep unloading — do not return tare for an in-progress KTYa yet.
-                    self.schedule(
-                        self.time + 0.001,
-                        EventKind::TruckInRelease { truck: truck_id },
-                    );
+                    // Still unloading: come back later and check again. Do NOT
+                    // start another release chain here.
+                    //
+                    // `on_truck_in_release` is self-sustaining — every path
+                    // schedules exactly one successor — so kicking off a second
+                    // one adds a parallel unloading pipeline that never merges
+                    // back. This fires on every truck by design (serial release
+                    // takes ~53 min against a 40 min `t_unload`), so a fresh
+                    // chain was being added every second: measured intake climbed
+                    // 7 100 → 25 000 items/h over 35 min instead of settling, and
+                    // it bypassed the `cap_kty_stage` / `belt_soft_cap` throttles
+                    // those chains individually respect.
                     self.schedule(
                         self.time + 1.0,
                         EventKind::TruckInDepart { truck: truck_id },

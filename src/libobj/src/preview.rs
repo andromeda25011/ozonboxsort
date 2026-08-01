@@ -41,6 +41,12 @@ pub struct PreviewOptions {
     pub show_caption: bool,
     /// Цвет фона.
     pub backdrop: Color,
+    /// Угол кадра для встроенного превью ([`spawn_preview_overlay`]).
+    /// Отдельному окну ([`Tovar::preview`]) не нужен.
+    pub corner: PreviewCorner,
+    /// Отступ от края кадра, доля высоты. Увеличьте, чтобы разойтись с
+    /// собственными панелями приложения.
+    pub margin: f32,
 }
 
 impl Default for PreviewOptions {
@@ -50,6 +56,8 @@ impl Default for PreviewOptions {
             turn_speed: PREVIEW_TURN_SPEED,
             show_caption: true,
             backdrop: PREVIEW_BACKDROP,
+            corner: PreviewCorner::default(),
+            margin: 0.015,
         }
     }
 }
@@ -364,7 +372,7 @@ pub fn spawn_preview_overlay(
         // Сам прямоугольник (`Camera::viewport`) выставляет система
         // `fit_preview_viewport`: размер кадра на момент спавна ещё не
         // обязан быть известен — и меняется при ресайзе.
-        PreviewViewport(viewport),
+        PreviewViewport(viewport, options.corner, options.margin),
         Transform::from_xyz(
             distance * 0.62,
             distance * CAMERA_ELEVATION_FACTOR,
@@ -507,9 +515,23 @@ pub fn despawn_preview_overlay(
     removed
 }
 
-/// Доля окна, которую занимает картинка встроенного превью.
+/// Угол кадра, в котором показывается встроенное превью.
+///
+/// Нужен потому, что у host-приложения свой HUD: непрозрачное превью,
+/// поставленное поверх панели с кнопками, физически перекрывает управление.
+/// Куда именно его убрать — знает приложение, а не библиотека.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PreviewCorner {
+    TopLeft,
+    #[default]
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+/// Доля окна под картинку превью, её угол и доля-поле от края.
 #[derive(Component)]
-struct PreviewViewport(Vec2);
+struct PreviewViewport(Vec2, PreviewCorner, f32);
 
 /// Подгоняет прямоугольник превью-камеры под текущий размер окна.
 ///
@@ -531,8 +553,11 @@ fn fit_preview_viewport(mut cameras: Query<(&mut Camera, &PreviewViewport)>) {
         }
 
         // Поле — доля от кадра, а не фиксированные пиксели: так отступ
-        // выглядит одинаково и на HiDPI, и на обычном экране.
-        let margin = (size.y as f32 * 0.015) as u32;
+        // выглядит одинаково и на HiDPI, и на обычном экране. Приложение может
+        // увеличить его, чтобы обойти собственные панели: превью непрозрачно и
+        // рисуется поверх всего, поэтому всё, что оно накрывает, перестаёт
+        // нажиматься.
+        let margin = (size.y as f32 * fraction.2.max(0.0)) as u32;
 
         // Размер картинки ограничен кадром за вычетом полей: иначе на узком
         // окне прямоугольник вылез бы за край, и камера не нарисовала бы
@@ -541,10 +566,17 @@ fn fit_preview_viewport(mut cameras: Query<(&mut Camera, &PreviewViewport)>) {
         let want = (size.as_vec2() * fraction.0).as_uvec2();
         let physical = want.min(max).max(UVec2::ONE);
 
-        // Правый верхний угол с отступом от края. Перезапись каждый кадр
+        // Выбранный угол с отступом от края. Перезапись каждый кадр
         // безобидна: значения те же, пока не изменился размер кадра.
         // (`Viewport` не реализует `PartialEq`, сравнивать его нечем.)
-        let position = UVec2::new(size.x.saturating_sub(physical.x + margin), margin);
+        let far_x = size.x.saturating_sub(physical.x + margin);
+        let far_y = size.y.saturating_sub(physical.y + margin);
+        let position = match fraction.1 {
+            PreviewCorner::TopLeft => UVec2::new(margin, margin),
+            PreviewCorner::TopRight => UVec2::new(far_x, margin),
+            PreviewCorner::BottomLeft => UVec2::new(margin, far_y),
+            PreviewCorner::BottomRight => UVec2::new(far_x, far_y),
+        };
         camera.viewport = Some(bevy::camera::Viewport {
             physical_position: position,
             physical_size: physical,

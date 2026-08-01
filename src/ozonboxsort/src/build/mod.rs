@@ -256,14 +256,20 @@ pub fn editor_pointer(
         let Some(brush) = editor.brush else {
             return;
         };
-        let size = brush.default_size().max_with(editor.size);
+        // Honour the size picked in the palette. Taking `max(default, picked)`
+        // made the S entries unplaceable — a belt's default is M, so "Conv S"
+        // silently became M — while `update_ghost` used the picked size directly,
+        // so the ghost promised S and the map got M.
+        //
+        // Machines that are inherently multi-tile stay L regardless: their art
+        // and port geometry assume a 2×2 footprint.
         let size = if matches!(
             brush,
             TileKind::Sorter | TileKind::DockIn | TileKind::DockOut | TileKind::ShipBuffer
         ) {
             TileSize::L
         } else {
-            size
+            editor.size
         };
         let mut tile = Tile::new(cell, brush);
         tile.rot = editor.rot;
@@ -289,19 +295,6 @@ pub fn editor_pointer(
         map.0.clear_cell(cell);
         rebuild.needed = true;
         editor.status = crate::ui::i18n::status_erased(*lang, cell.x, cell.y);
-    }
-}
-
-trait SizeMax {
-    fn max_with(self, other: TileSize) -> TileSize;
-}
-impl SizeMax for TileSize {
-    fn max_with(self, other: TileSize) -> TileSize {
-        match (self, other) {
-            (TileSize::L, _) | (_, TileSize::L) => TileSize::L,
-            (TileSize::M, _) | (_, TileSize::M) => TileSize::M,
-            _ => TileSize::S,
-        }
     }
 }
 

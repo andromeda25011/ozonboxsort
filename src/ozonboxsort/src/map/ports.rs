@@ -67,6 +67,13 @@ pub fn ports_for(tile: &Tile) -> Vec<(Dir, PortSide)> {
             let out = tile.rot.apply_dir(Dir::N);
             vec![(inn, PortSide::In), (out, PortSide::Out)]
         }
+        // Mirror image: same inbound side, outbound turned the other way. Two
+        // ports exactly like `ConveyorTurn` — no third port to leave dangling.
+        TileKind::ConveyorTurnCw => {
+            let inn = tile.rot.apply_dir(Dir::W);
+            let out = tile.rot.apply_dir(Dir::S);
+            vec![(inn, PortSide::In), (out, PortSide::Out)]
+        }
         TileKind::ConveyorTee => {
             // Through-divert: continue on N/S and exchange on E/W. Used sparingly
             // where traffic must pass a junction and also peel/merge.

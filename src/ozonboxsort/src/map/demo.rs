@@ -123,46 +123,24 @@ fn build_intakes_and_fanout(map: &mut Map) {
         }
     }
 
-    // U-turns at band ends: merge → neighbor → split back onto the return lane.
+    // U-turns at band ends, built from corners rather than junctions.
+    //
+    // A U-turn is two 90° corners: the lane arrives, steps sideways onto its
+    // partner, and heads back. Tees were used here only because `ConveyorTurn`
+    // is fixed-chirality (CCW) and could not express the clockwise half — but a
+    // tee has three ports, and the third one pointed off the edge of the map
+    // with nothing attached. That is what the dangling S-tees at the top and
+    // bottom of the band were. `ConveyorTurnCw` closes that gap, so each corner
+    // now has exactly the two ports it needs.
     for p in 0..5 {
         let x_nb = TRUNK_X + 2 * p;
         let x_sb = x_nb + 1;
-        force_place(
-            map,
-            x_nb,
-            turn_hi,
-            TileKind::ConveyorTeeMerge,
-            Rot(2),
-            TileSize::S,
-            0,
-        );
-        force_place(
-            map,
-            x_sb,
-            turn_hi,
-            TileKind::ConveyorTeeSplit,
-            Rot(2),
-            TileSize::S,
-            0,
-        );
-        force_place(
-            map,
-            x_sb,
-            turn_lo,
-            TileKind::ConveyorTeeMerge,
-            Rot(0),
-            TileSize::S,
-            0,
-        );
-        force_place(
-            map,
-            x_nb,
-            turn_lo,
-            TileKind::ConveyorTeeSplit,
-            Rot(0),
-            TileSize::S,
-            0,
-        );
+        // Top: northbound arrives from the south, steps east, then turns down.
+        force_place(map, x_nb, turn_hi, TileKind::ConveyorTurnCw, Rot(1), TileSize::M, 0);
+        force_place(map, x_sb, turn_hi, TileKind::ConveyorTurnCw, Rot(0), TileSize::M, 0);
+        // Bottom: southbound arrives from the north, steps west, then turns up.
+        force_place(map, x_sb, turn_lo, TileKind::ConveyorTurnCw, Rot(3), TileSize::M, 0);
+        force_place(map, x_nb, turn_lo, TileKind::ConveyorTurnCw, Rot(2), TileSize::M, 0);
     }
 
     // Island peel rows: divert so traffic can continue N/S or exit east.
@@ -355,14 +333,16 @@ fn build_nonsort_to_ship(map: &mut Map, manual_y: i32, ship_y: i32) {
     // Pair-0 northbound column: divert at the top U-turn so flow can continue
     // north to ManualSort (instead of only folding into the southbound return).
     force_divert(map, TRUNK_X, turn_hi);
-    // Keep the SB half of the U-turn so other pairs still reverse; link from divert E.
+    // Southbound half of pair-0's U-turn, fed by the divert placed above (a Tee
+    // at Rot(0) discharges east). A CW corner takes that from the west and turns
+    // it down onto the return lane — two ports, both connected.
     force_place(
         map,
         TRUNK_X + 1,
         turn_hi,
-        TileKind::ConveyorTeeSplit,
-        Rot(2),
-        TileSize::S,
+        TileKind::ConveyorTurnCw,
+        Rot(0),
+        TileSize::M,
         0,
     );
     for y in (turn_hi + 1)..manual_y {

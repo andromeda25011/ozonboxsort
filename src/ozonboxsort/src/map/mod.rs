@@ -55,6 +55,13 @@ pub enum TileKind {
     Wall,
     ConveyorStraight,
     ConveyorTurn,
+    /// Mirror of [`TileKind::ConveyorTurn`]: inbound west, outbound *south*.
+    ///
+    /// `ConveyorTurn` is fixed-chirality (CCW), so a clockwise corner could not
+    /// be expressed at all. Layouts worked around it with `ConveyorTee`, whose
+    /// third port then dangles into empty floor — visible on the map as tees
+    /// wired to nothing at the ends of the trunk band.
+    ConveyorTurnCw,
     /// Through-divert junction: continue N/S and peel/merge E/W (no dedicated art yet).
     ConveyorTee,
     /// T-merge: N+S in → W out at Rot(0). Art: `conveyor-s-2-0-*`.
@@ -88,6 +95,7 @@ pub enum TileKind {
 pub const PALETTE: &[(TileKind, TileSize, &str)] = &[
     (TileKind::ConveyorStraight, TileSize::M, "Conv M"),
     (TileKind::ConveyorTurn, TileSize::M, "Turn"),
+    (TileKind::ConveyorTurnCw, TileSize::M, "Turn CW"),
     (TileKind::ConveyorTeeSplit, TileSize::S, "T-split"),
     (TileKind::ConveyorTeeMerge, TileSize::S, "T-merge"),
     (TileKind::ConveyorTee, TileSize::M, "Tee"),
@@ -118,6 +126,7 @@ impl TileKind {
             TileKind::Wall => "Wall",
             TileKind::ConveyorStraight => "Conv",
             TileKind::ConveyorTurn => "Turn",
+            TileKind::ConveyorTurnCw => "TurnCW",
             TileKind::ConveyorTee => "Tee",
             TileKind::ConveyorTeeMerge => "T-merge",
             TileKind::ConveyorTeeSplit => "T-split",
@@ -177,6 +186,7 @@ impl TileKind {
             self,
             TileKind::ConveyorStraight
                 | TileKind::ConveyorTurn
+                | TileKind::ConveyorTurnCw
                 | TileKind::ConveyorTee
                 | TileKind::ConveyorTeeMerge
                 | TileKind::ConveyorTeeSplit
@@ -219,6 +229,7 @@ impl TileKind {
             TileKind::DockOut => 80,
             TileKind::ConveyorStraight
             | TileKind::ConveyorTurn
+            | TileKind::ConveyorTurnCw
             | TileKind::ConveyorTee
             | TileKind::ConveyorTeeMerge
             | TileKind::ConveyorTeeSplit => 3,
@@ -242,6 +253,7 @@ impl TileKind {
             TileKind::DockOut => 0.1,
             TileKind::ConveyorStraight
             | TileKind::ConveyorTurn
+            | TileKind::ConveyorTurnCw
             | TileKind::ConveyorTee
             | TileKind::ConveyorTeeMerge
             | TileKind::ConveyorTeeSplit => 0.0,
@@ -333,6 +345,7 @@ impl Tile {
             (
                 TileKind::ConveyorStraight
                 | TileKind::ConveyorTurn
+                | TileKind::ConveyorTurnCw
                 | TileKind::ConveyorTee
                 | TileKind::ConveyorTeeMerge
                 | TileKind::ConveyorTeeSplit,
@@ -341,6 +354,7 @@ impl Tile {
             (
                 TileKind::ConveyorStraight
                 | TileKind::ConveyorTurn
+                | TileKind::ConveyorTurnCw
                 | TileKind::ConveyorTee
                 | TileKind::ConveyorTeeMerge
                 | TileKind::ConveyorTeeSplit,

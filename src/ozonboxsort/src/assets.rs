@@ -91,7 +91,7 @@ pub fn conveyor_tee_image<'a>(
 pub fn conveyor_sprite_kind(kind: TileKind) -> Option<usize> {
     match kind {
         TileKind::ConveyorStraight => Some(KIND_STRAIGHT),
-        TileKind::ConveyorTurn => Some(KIND_TURN),
+        TileKind::ConveyorTurn | TileKind::ConveyorTurnCw => Some(KIND_TURN),
         _ => None,
     }
 }
@@ -130,6 +130,7 @@ pub fn placeholder_color(kind: TileKind) -> Color {
         TileKind::DockOut => Color::srgb(0.7, 0.3, 0.35),
         TileKind::ConveyorStraight => Color::srgb(0.5, 0.5, 0.55),
         TileKind::ConveyorTurn => Color::srgb(0.55, 0.5, 0.35),
+        TileKind::ConveyorTurnCw => Color::srgb(0.5, 0.55, 0.4),
         TileKind::ConveyorTee => Color::srgb(0.42, 0.58, 0.52),
         TileKind::ConveyorTeeMerge => Color::srgb(0.35, 0.55, 0.48),
         TileKind::ConveyorTeeSplit => Color::srgb(0.48, 0.55, 0.35),

@@ -237,6 +237,8 @@ pub fn tile_label(lang: Lang, kind: crate::map::TileKind) -> &'static str {
         (Lang::En, ConveyorStraight) => "Conv",
         (Lang::Ru, ConveyorTurn) => "Поворот",
         (Lang::En, ConveyorTurn) => "Turn",
+        (Lang::Ru, ConveyorTurnCw) => "Поворот CW",
+        (Lang::En, ConveyorTurnCw) => "Turn CW",
         (Lang::Ru, ConveyorTee) => "Тройник",
         (Lang::En, ConveyorTee) => "Tee",
         (Lang::Ru, ConveyorTeeMerge) => "T-слияние",

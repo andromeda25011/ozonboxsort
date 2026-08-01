@@ -121,7 +121,11 @@ fn setup_ui(commands: &mut Commands, assets: &GameAssets, lang: Lang) {
                 position_type: PositionType::Absolute,
                 top: Val::Px(10.0),
                 left: Val::Px(10.0),
-                bottom: Val::Px(42.0),
+                // Leaves the bottom-left strip free for the 3D preview overlay,
+                // which draws opaque and on top of everything: whatever it covers
+                // stops being clickable. The palette scrolls, so losing height
+                // costs nothing.
+                bottom: Val::Px(268.0),
                 width: Val::Px(168.0),
                 flex_direction: FlexDirection::Column,
                 row_gap: Val::Px(8.0),
@@ -922,13 +926,23 @@ fn spawn_parcel_preview(
         // Same call the sim makes at the scanner on a recirculation pass.
         tovar.manipulate(libobj::ManipulateConditions::for_face_turn(Vec3::Y, 2.0));
     }
+    // Bottom-left, and small. The preview camera draws opaque and on top
+    // (`order: 1`), so anything it covers becomes unclickable — in the top-right
+    // corner it sat squarely on the metrics panel and the Start button, which is
+    // why arming the mode made the run impossible to control. The left strip
+    // below the palette is the only area no panel claims.
     libobj::spawn_preview_overlay(
         tovar.as_ref(),
-        Vec2::new(0.30, 0.40),
+        Vec2::new(0.16, 0.21),
         commands,
         meshes,
         materials,
-        &libobj::PreviewOptions::default(),
+        &libobj::PreviewOptions {
+            corner: libobj::PreviewCorner::BottomLeft,
+            // Clears the footer hint strip along the bottom edge.
+            margin: 0.05,
+            ..default()
+        },
     );
 }
 
