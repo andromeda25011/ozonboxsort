@@ -221,7 +221,13 @@ impl TileKind {
             TileKind::Buffer => 6,
             TileKind::ShipBuffer => 300, // pallets (§3а.9)
             TileKind::Seal => 4,
-            TileKind::Palletizer => 12, // open KTYa waiting to form a pallet
+            // Open KTYa waiting to form a pallet. Must hold a whole pallet:
+            // §3а.8 stacks `ktya_per_pallet` = 20 boxes, so a cap of 12 meant a
+            // full pallet could never be assembled — only partial flushes on a
+            // direction change. On a long hall that stayed hidden because boxes
+            // trickled in; shorten the runs and the queue hits the cap, the cell
+            // starts refusing arrivals, and the jam walks back up the line.
+            TileKind::Palletizer => 24,
             TileKind::Singulator => 4,
             TileKind::Depalletizer => 4,
             TileKind::ManualSort => 4,

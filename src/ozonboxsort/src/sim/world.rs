@@ -4110,7 +4110,6 @@ impl SimWorld {
     }
 
     /// Live item counts grouped by the tile kind they currently sit on (tests / CLI).
-    #[cfg(test)]
     pub fn live_items_by_kind(&self) -> Vec<(TileKind, usize)> {
         let mut map: HashMap<TileKind, usize> = HashMap::new();
         for it in self.items.values() {

@@ -830,6 +830,21 @@ pub fn run_bench(mut args: BenchArgs) -> Result<(), String> {
             d.inbound_cargo,
             d.conv_down
         );
+        // Where live items actually sit: the fastest way to see which node a jam
+        // is banking up behind.
+        {
+            let mut by_kind = world.live_items_by_kind();
+            by_kind.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+            let top: Vec<String> = by_kind
+                .iter()
+                .take(6)
+                .filter(|(_, n)| *n > 0)
+                .map(|(k, n)| format!("{}={}", k.label(), n))
+                .collect();
+            if !top.is_empty() {
+                println!("live by node   {}", top.join("  "));
+            }
+        }
         println!();
         println!(
             "facility area  envelope {:.0} m²  ({}×{} m)  ·  {}",
