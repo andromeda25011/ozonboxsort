@@ -62,6 +62,14 @@ pub enum TileKind {
     /// third port then dangles into empty floor — visible on the map as tees
     /// wired to nothing at the ends of the trunk band.
     ConveyorTurnCw,
+    /// Vertical conveyor joining a cell to the one directly above or below it.
+    ///
+    /// The only way between storeys. Everything the mezzanine holds has to pass
+    /// through one of these in both directions, which is the price of the
+    /// vertical layout: floor area is bought with a throughput constraint, not
+    /// conjured. A lift is rated like the sorter it serves (~0.36 s/parcel),
+    /// so one per island carries that island's stream.
+    Lift,
     /// Through-divert junction: continue N/S and peel/merge E/W (no dedicated art yet).
     ConveyorTee,
     /// T-merge: N+S in → W out at Rot(0). Art: `conveyor-s-2-0-*`.
@@ -127,6 +135,7 @@ impl TileKind {
             TileKind::ConveyorStraight => "Conv",
             TileKind::ConveyorTurn => "Turn",
             TileKind::ConveyorTurnCw => "TurnCW",
+            TileKind::Lift => "Lift",
             TileKind::ConveyorTee => "Tee",
             TileKind::ConveyorTeeMerge => "T-merge",
             TileKind::ConveyorTeeSplit => "T-split",
@@ -162,6 +171,7 @@ impl TileKind {
                 | TileKind::DockOut
                 | TileKind::Depalletizer
                 | TileKind::ManualSort
+                | TileKind::Lift
         )
     }
 
@@ -178,6 +188,7 @@ impl TileKind {
                 | TileKind::Singulator
                 | TileKind::Depalletizer
                 | TileKind::ManualSort
+                | TileKind::Lift
         )
     }
 
@@ -219,6 +230,8 @@ impl TileKind {
             TileKind::Scanner => 4,
             TileKind::Sorter => 8,
             TileKind::Buffer => 6,
+            // Carrier holds a few parcels at a time, like a short belt.
+            TileKind::Lift => 4,
             TileKind::ShipBuffer => 300, // pallets (§3а.9)
             TileKind::Seal => 4,
             // Open KTYa waiting to form a pallet. Must hold a whole pallet:
@@ -250,6 +263,8 @@ impl TileKind {
             TileKind::Scanner => 0.18,
             TileKind::Sorter => 0.36,
             TileKind::Buffer => 0.08,
+            // Rated to the sorter it serves: one island's stream, ~0.36 s/parcel.
+            TileKind::Lift => 0.36,
             TileKind::ShipBuffer => 0.05,
             TileKind::Seal => 3.6,
             TileKind::Palletizer => 8.0,
@@ -290,17 +305,32 @@ impl Rot {
 pub struct CellPos {
     pub x: i32,
     pub y: i32,
+    /// Storey. 0 is the ground floor, 1 the mezzanine.
+    ///
+    /// Cells on different levels are never neighbours, however close their x/y:
+    /// a chute directly above a belt is separated by a floor slab, not a metre
+    /// of air. Only a [`TileKind::Lift`] joins the two, which is what makes the
+    /// vertical layout an engineering choice with a throughput cost rather than
+    /// free extra room.
+    #[serde(default)]
+    pub level: i8,
 }
 
 impl CellPos {
     pub fn new(x: i32, y: i32) -> Self {
-        Self { x, y }
+        Self { x, y, level: 0 }
+    }
+
+    /// Same footprint, but on `level`.
+    pub fn at_level(x: i32, y: i32, level: i8) -> Self {
+        Self { x, y, level }
     }
 
     pub fn offset(self, dx: i32, dy: i32) -> Self {
         Self {
             x: self.x + dx,
             y: self.y + dy,
+            level: self.level,
         }
     }
 

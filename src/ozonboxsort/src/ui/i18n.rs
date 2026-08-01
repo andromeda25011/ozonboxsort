@@ -233,6 +233,8 @@ pub fn tile_label(lang: Lang, kind: crate::map::TileKind) -> &'static str {
         (_, Floor) => "Floor",
         (Lang::Ru, Wall) => "Стена",
         (Lang::En, Wall) => "Wall",
+        (Lang::Ru, Lift) => "Подъёмник",
+        (Lang::En, Lift) => "Lift",
         (Lang::Ru, ConveyorStraight) => "Конв",
         (Lang::En, ConveyorStraight) => "Conv",
         (Lang::Ru, ConveyorTurn) => "Поворот",

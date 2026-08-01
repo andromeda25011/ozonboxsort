@@ -120,6 +120,8 @@ pub fn placeholder_color(kind: TileKind) -> Color {
     match kind {
         TileKind::Floor => Color::srgb(0.45, 0.45, 0.48),
         TileKind::Wall => Color::srgb(0.22, 0.22, 0.25),
+        // Vertical link between storeys — distinct from any belt colour.
+        TileKind::Lift => Color::srgb(0.55, 0.40, 0.85),
         TileKind::Source => Color::srgb(0.2, 0.75, 0.35),
         TileKind::Sink => Color::srgb(0.85, 0.35, 0.25),
         TileKind::Scanner => Color::srgb(0.9, 0.8, 0.2),

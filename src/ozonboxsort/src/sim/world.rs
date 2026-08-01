@@ -394,6 +394,8 @@ pub fn op_flow_order(kind: TileKind) -> u8 {
         TileKind::Depalletizer => 1,
         TileKind::Source => 2,
         TileKind::Singulator => 3,
+        // Sits between induction and sorting: goods ride it up to the mezzanine.
+        TileKind::Lift => 4,
         TileKind::Scanner => 4,
         TileKind::Sorter => 5,
         TileKind::Sink => 6,

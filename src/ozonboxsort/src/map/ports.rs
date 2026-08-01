@@ -67,6 +67,12 @@ pub fn ports_for(tile: &Tile) -> Vec<(Dir, PortSide)> {
             let out = tile.rot.apply_dir(Dir::N);
             vec![(inn, PortSide::In), (out, PortSide::Out)]
         }
+        // A lift takes goods from any side and gives them out to any side; the
+        // storey change itself is handled in `connects`.
+        TileKind::Lift => Dir::ALL
+            .iter()
+            .flat_map(|d| [(*d, PortSide::In), (*d, PortSide::Out)])
+            .collect(),
         // Mirror image: same inbound side, outbound turned the other way. Two
         // ports exactly like `ConveyorTurn` — no third port to leave dangling.
         TileKind::ConveyorTurnCw => {
@@ -188,6 +194,18 @@ pub fn has_in(tile: &Tile, dir: Dir) -> bool {
 
 /// Can flow leave `from` toward `to` across a shared footprint edge?
 pub fn connects(from: &Tile, to: &Tile) -> Option<Dir> {
+    // Lifts are the sole vertical link. Two of them sharing a footprint on
+    // adjacent storeys are connected; nothing else crosses a floor slab, because
+    // `CellPos` compares `level` and cells on different storeys are therefore
+    // never neighbours however close their x/y.
+    if from.kind == TileKind::Lift && to.kind == TileKind::Lift {
+        let same_column = from.pos.x == to.pos.x && from.pos.y == to.pos.y;
+        if same_column && (from.pos.level - to.pos.level).abs() == 1 {
+            // Direction is meaningless between storeys; report east so callers
+            // that key on a `Dir` keep working.
+            return Some(Dir::E);
+        }
+    }
     for dir in Dir::ALL {
         if !has_out(from, dir) || !has_in(to, dir.opposite()) {
             continue;
@@ -243,4 +261,47 @@ pub fn build_adjacency(
         list.dedup();
     }
     adj
+}
+
+#[cfg(test)]
+mod level_tests {
+    use super::*;
+    use crate::map::{CellPos, Rot, Tile, TileSize};
+
+    fn belt(pos: CellPos) -> Tile {
+        Tile { pos, kind: TileKind::ConveyorStraight, rot: Rot(0), size: TileSize::M, sink_dir: 0 }
+    }
+    fn lift(pos: CellPos) -> Tile {
+        Tile { pos, kind: TileKind::Lift, rot: Rot(0), size: TileSize::M, sink_dir: 0 }
+    }
+
+    /// A floor slab is not a conveyor: belts stacked on two storeys must not
+    /// connect. Without this the mezzanine would be free extra room rather than
+    /// a layout that has to be served by lifts.
+    #[test]
+    fn storeys_are_isolated() {
+        let ground = belt(CellPos::new(5, 5));
+        let above = belt(CellPos::at_level(5, 5, 1));
+        assert_eq!(connects(&ground, &above), None);
+        assert_eq!(connects(&above, &ground), None);
+
+        // Nor do neighbours across a storey: (5,5) up there is not east of (4,5).
+        let west = belt(CellPos::new(4, 5));
+        assert_eq!(connects(&west, &above), None);
+    }
+
+    /// Lifts stacked in the same column are the one vertical link.
+    #[test]
+    fn lifts_join_storeys() {
+        let low = lift(CellPos::new(5, 5));
+        let high = lift(CellPos::at_level(5, 5, 1));
+        assert!(connects(&low, &high).is_some());
+        assert!(connects(&high, &low).is_some());
+
+        // Only adjacent storeys, and only the same column.
+        let far = lift(CellPos::at_level(5, 5, 2));
+        assert_eq!(connects(&low, &far), None);
+        let offset = lift(CellPos::at_level(6, 5, 1));
+        assert_eq!(connects(&low, &offset), None);
+    }
 }

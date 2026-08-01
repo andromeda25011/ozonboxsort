@@ -79,6 +79,8 @@ pub fn zone_of(kind: TileKind) -> Zone {
         TileKind::DockIn | TileKind::Depalletizer => Zone::Intake,
         TileKind::Source | TileKind::Singulator | TileKind::Scanner => Zone::Induction,
         TileKind::Sorter => Zone::Sorting,
+        // A lift is transport that happens to run vertically.
+        TileKind::Lift => Zone::Transport,
         TileKind::Sink => Zone::Chutes,
         TileKind::Seal | TileKind::Buffer => Zone::Packing,
         TileKind::Palletizer => Zone::Palletizing,
@@ -122,6 +124,12 @@ impl AreaReport {
             let m2 = cells as f32 * CELL_M2;
             *per_zone.entry(zone_of(tile.kind)).or_insert(0.0) += m2;
         }
+        // Building footprint, not floor area summed over storeys. A mezzanine
+        // buys land by stacking: the plot is what the widest storey covers, and
+        // a second level over the same plot costs nothing further in ground.
+        // (It is not free overall — everything up there has to travel through a
+        // lift, and the structure is dearer per m², which is where the economics
+        // pick it up.)
         let envelope_m2 = map.bounds.width as f32 * map.bounds.height as f32 * CELL_M2;
         let free_m2 = (envelope_m2 - placed_cells as f32 * CELL_M2).max(0.0);
         let ordered: Vec<(Zone, f32)> = Zone::ORDER
