@@ -852,6 +852,23 @@ pub struct PreviewRequest {
     pub shown_item: Option<u64>,
     /// Face turns of `shown_item` already replayed onto the podium body.
     pub shown_retries: u8,
+    /// Shape on the podium, kept so the corner view can be rebuilt after an
+    /// animation without going back to the sim for a parcel that may by then
+    /// have been sorted and dropped.
+    pub shown_shape: crate::sim::ShapeKind,
+    /// Seconds left of the turn currently being animated, if one is playing.
+    ///
+    /// The turn is what the mode exists to show, so it is played out over real
+    /// time instead of being applied instantly: §2.6 rescans resolve in a
+    /// fraction of a simulated second, and a parcel that snaps to its new face
+    /// between two frames shows nothing at all.
+    pub anim_left: Option<f32>,
+    /// Speed the run was going at when the animation started.
+    ///
+    /// Pausing is only half the job — the clock has to go back to what the user
+    /// had set, otherwise every turn silently leaves the run stopped and the
+    /// mode looks like it broke the simulation.
+    pub resume_speed: Option<crate::sim::Speed>,
 }
 
 /// Turns the preview mode on and off.
@@ -881,6 +898,12 @@ pub fn apply_preview_request(
         sim.0.face_turns.clear();
         request.shown_item = None;
         request.shown_retries = 0;
+        // Switching the mode off mid-animation must not leave the run stopped:
+        // the pause belongs to the preview, so it goes out with it.
+        request.anim_left = None;
+        if let Some(speed) = request.resume_speed.take() {
+            sim.0.apply(crate::sim::SimCommand::SetSpeed(speed));
+        }
         editor.status = i18n::status_preview_off(*lang);
         return;
     }
@@ -904,6 +927,7 @@ pub fn apply_preview_request(
     spawn_parcel_preview(shape, retries, &mut commands, &mut meshes, &mut materials);
     request.shown_item = id;
     request.shown_retries = retries;
+    request.shown_shape = shape;
     editor.status = i18n::status_preview_on(*lang);
 }
 
@@ -921,30 +945,66 @@ fn spawn_parcel_preview(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
 ) {
+    spawn_parcel_preview_at(
+        shape,
+        retries,
+        libobj::PreviewCorner::BottomLeft,
+        Vec2::new(0.16, 0.21),
+        // Clears the footer hint strip along the bottom edge.
+        0.05,
+        None,
+        commands,
+        meshes,
+        materials,
+    );
+}
+
+/// As [`spawn_parcel_preview`], but the caller chooses where and how large.
+///
+/// The idle podium sits in the bottom-left corner and stays small: the preview
+/// camera draws opaque and on top (`order: 1`), so whatever it covers stops
+/// being clickable, and the left strip below the palette is the only area no
+/// panel claims. A turn being animated is the exception — it goes to the middle
+/// of the frame, because that is the thing the user switched the mode on to
+/// watch, and it is gone again as soon as the animation ends.
+#[allow(clippy::too_many_arguments)]
+fn spawn_parcel_preview_at(
+    shape: crate::sim::ShapeKind,
+    retries: u8,
+    corner: libobj::PreviewCorner,
+    size: Vec2,
+    margin: f32,
+    face_turn_secs: Option<f32>,
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+) {
     let mut tovar = libobj::create_tovar(shape.to_tovar_shape(), &[]);
     for _ in 0..retries {
         // Same call the sim makes at the scanner on a recirculation pass.
         tovar.manipulate(libobj::ManipulateConditions::for_face_turn(Vec3::Y, 2.0));
     }
-    // Bottom-left, and small. The preview camera draws opaque and on top
-    // (`order: 1`), so anything it covers becomes unclickable — in the top-right
-    // corner it sat squarely on the metrics panel and the Start button, which is
-    // why arming the mode made the run impossible to control. The left strip
-    // below the palette is the only area no panel claims.
     libobj::spawn_preview_overlay(
         tovar.as_ref(),
-        Vec2::new(0.16, 0.21),
+        size,
         commands,
         meshes,
         materials,
         &libobj::PreviewOptions {
-            corner: libobj::PreviewCorner::BottomLeft,
-            // Clears the footer hint strip along the bottom edge.
-            margin: 0.05,
+            corner,
+            margin,
+            face_turn_secs,
             ..default()
         },
     );
 }
+
+/// How long a face turn is played out for, in seconds of wall time.
+///
+/// Long enough to read as a turn rather than a jump, short enough that a busy
+/// run is not held up: at high speed several parcels can be turning at once and
+/// each one stops the clock.
+const FACE_TURN_ANIM_SECS: f32 = 1.2;
 
 /// While the mode is on: show each §2.6 face turn as it happens and pause.
 ///
@@ -958,6 +1018,7 @@ pub fn show_face_turns(
     mut request: ResMut<PreviewRequest>,
     mut editor: ResMut<EditorState>,
     lang: Res<Lang>,
+    time: Res<Time>,
     mut sim: ResMut<crate::sim::SimRes>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -966,6 +1027,32 @@ pub fn show_face_turns(
     if !request.enabled {
         return;
     }
+
+    // An animation already playing owns the podium and the clock: let it finish
+    // before looking at the queue, or a busy run would restart it every frame
+    // and the parcel would never actually turn.
+    if let Some(left) = request.anim_left {
+        let left = left - time.delta_secs();
+        if left > 0.0 {
+            request.anim_left = Some(left);
+            return;
+        }
+        request.anim_left = None;
+        // Back to the corner, small, so the HUD is usable again between turns.
+        libobj::despawn_preview_overlay(&mut commands, &open);
+        spawn_parcel_preview(
+            request.shown_shape,
+            request.shown_retries,
+            &mut commands,
+            &mut meshes,
+            &mut materials,
+        );
+        if let Some(speed) = request.resume_speed.take() {
+            sim.0.apply(crate::sim::SimCommand::SetSpeed(speed));
+        }
+        return;
+    }
+
     // Only the newest turn is worth showing: several can land in one frame at
     // high speed, and the podium can hold one parcel.
     let Some(turn) = sim.0.face_turns.last().copied() else {
@@ -973,17 +1060,30 @@ pub fn show_face_turns(
     };
     sim.0.face_turns.clear();
 
+    // Centre of the frame, and large: this is the moment the mode is for.
     libobj::despawn_preview_overlay(&mut commands, &open);
-    spawn_parcel_preview(
+    spawn_parcel_preview_at(
         turn.shape,
         turn.retry_count,
+        libobj::PreviewCorner::Center,
+        Vec2::new(0.42, 0.52),
+        0.0,
+        Some(FACE_TURN_ANIM_SECS),
         &mut commands,
         &mut meshes,
         &mut materials,
     );
     request.shown_item = Some(turn.item);
     request.shown_retries = turn.retry_count;
+    request.shown_shape = turn.shape;
 
+    // Remember what the clock was doing before stopping it. Reading the speed
+    // back afterwards would return `Paused` — the value we ourselves wrote.
+    let current = sim.0.speed;
+    if current != crate::sim::Speed::Paused {
+        request.resume_speed = Some(current);
+    }
+    request.anim_left = Some(FACE_TURN_ANIM_SECS);
     sim.0.apply(crate::sim::SimCommand::SetSpeed(crate::sim::Speed::Paused));
     editor.status = i18n::status_preview_turn(
         *lang,

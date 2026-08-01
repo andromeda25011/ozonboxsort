@@ -6,8 +6,11 @@ use libobj::TovarShape;
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ShapeKind {
+    /// Plain box — the stand-in the preview falls back to when no real parcel
+    /// is available yet.
+    #[default]
     Korobka,
     SoftPack,
     Konvert,
