@@ -736,3 +736,41 @@ fn interactive_does_not_stall_for_hours() {
         world.metrics.sorted
     );
 }
+
+#[test]
+fn every_direction_resolves_to_its_sorter() {
+    // §3а.1: a blocked chute sends the parcel round its own sorter for another
+    // lap. Resolving that sorter by matching grid rows only worked when the
+    // chute sat on the sorter's row — 10 of 400 directions — and the other 390
+    // silently fell back to parking the parcel in the chute it was waiting on.
+    let mut world = SimWorld::default();
+    world.apply(SimCommand::Start {
+        map: demo_map(),
+        params: SimParams::default(),
+    });
+
+    let mut unresolved = Vec::new();
+    for dir in 0..DEMO_DIRS {
+        if world.sorter_for_dir(dir).is_none() {
+            unresolved.push(dir);
+        }
+    }
+    assert!(
+        unresolved.is_empty(),
+        "{} of {} directions have no sorter, e.g. {:?}",
+        unresolved.len(),
+        DEMO_DIRS,
+        &unresolved[..unresolved.len().min(5)]
+    );
+
+    // And it must be the island's own sorter, not just any: island i owns
+    // directions {i, i+10, ...}, so dir and dir+DEMO_SORTERS share a sorter.
+    let a = world.sorter_for_dir(0).expect("dir 0");
+    let b = world
+        .sorter_for_dir(DEMO_SORTERS as u16)
+        .expect("dir 10 is on the same island");
+    assert_eq!(a, b, "same-island directions must share a sorter");
+    let other = world.sorter_for_dir(1).expect("dir 1");
+    assert_ne!(a, other, "different islands must have different sorters");
+}
+

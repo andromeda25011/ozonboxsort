@@ -810,6 +810,12 @@ pub fn run_bench(mut args: BenchArgs) -> Result<(), String> {
             "quality        noread={} misload={} fall={} nonsort={} scrap={}",
             end.m.noread, end.m.misload, end.m.fall, end.m.nonsort, end.m.scrap
         );
+        // §1.3 / §1.5 ask for these explicitly ("фактическая доля повреждений",
+        // "доля повреждений содержимого") and they were counted but never shown.
+        println!(
+            "damage         unwrap={} (KTYa, §1.3)  open={} (parcels, §1.5)  seal_fail={} (§3а.6)",
+            end.m.dmg_unwrap, end.m.dmg_open, end.m.seal_fail
+        );
         println!(
             "trucks         in={} out={}  queue_end={}  live_end={}  jammed={}",
             end.m.trucks_in_done, end.m.trucks_out_done, end.truck_q, end.live, end.jammed
