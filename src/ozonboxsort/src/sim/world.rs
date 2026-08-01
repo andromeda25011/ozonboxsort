@@ -216,6 +216,13 @@ struct NodeState {
     cargo: u32,
     /// Chute: target fill for the open KTYa (§3а.3).
     fill_target: u32,
+    /// Volume and mass of the open KTYa on this chute, m³ / kg.
+    ///
+    /// A box closes on whichever of the two runs out first (§3а.3, Q&A [37:09]),
+    /// so the parcel count it ends up holding is an outcome rather than a
+    /// target. `fill_target` stays as the nominal figure the reports quote.
+    kty_volume_m3: f32,
+    kty_mass_kg: f32,
     /// Earliest sim-time a partial (under-fill) KTYa may ship (§3а.4 soft close).
     soft_flush_at: f32,
     /// How many soft-flush deadlines already deferred (escalate to ship-any).
@@ -699,6 +706,8 @@ impl SimWorld {
                 sink_dir: tile.sink_dir,
                 cargo: 0,
                 fill_target: 0,
+                kty_volume_m3: 0.0,
+                kty_mass_kg: 0.0,
                 soft_flush_at: 0.0,
                 soft_flush_gen: 0,
                 kty_dmg_pending: false,
@@ -2896,13 +2905,27 @@ impl SimWorld {
             }
         }
 
+        let (vol, mass) = self
+            .items
+            .get(&item)
+            .map(|it| (it.attrs.volume_m3, it.attrs.mass_kg))
+            .unwrap_or((0.0, 0.0));
         self.finish_item(item);
         self.metrics.sorted += 1;
+        let volume_cap = self.params.ktya_usable_volume_m3();
+        let mass_cap = self.params.max_ktya_mass_kg;
         let ready = {
             let n = self.nodes.get_mut(&sink).unwrap();
             n.cargo = n.cargo.saturating_add(1);
+            n.kty_volume_m3 += vol;
+            n.kty_mass_kg += mass;
             n.throughput += 1;
-            n.fill_target > 0 && n.cargo >= n.fill_target
+            // Closed when the box physically has no room left, or when the
+            // nominal count is reached — whichever comes first. The volume test
+            // is the real one; `fill_target` remains as an upper guard so a run
+            // of tiny goods cannot pack a box indefinitely.
+            let out_of_room = n.kty_volume_m3 >= volume_cap || n.kty_mass_kg >= mass_cap;
+            out_of_room || (n.fill_target > 0 && n.cargo >= n.fill_target)
         };
         // §3а.4: pickup reaction starts when KTYa is full; chute stays blocked until then.
         if ready {
@@ -3095,6 +3118,12 @@ impl SimWorld {
             n.fill_target = 0;
             n.soft_flush_at = 0.0;
             n.soft_flush_gen = 0;
+            // The box left with its contents, so the volume and mass it was
+            // holding leave with it. Anything still on the chute belongs to the
+            // next box, which is why this is a reset and not a subtraction:
+            // partial flushes take whatever was accumulated.
+            n.kty_volume_m3 = 0.0;
+            n.kty_mass_kg = 0.0;
             // Box is gone; the next one rolls its own §3а.3 damage.
             n.kty_dmg_pending = false;
         }
@@ -3115,6 +3144,11 @@ impl SimWorld {
             is_nonsort: false,
             bad_barcode: false,
             retry_count: 0,
+            // A KTYa is an aggregate: its volume and mass live on the node that
+            // filled it, not on these placeholder attributes.
+            mass_kg: 0.0,
+            volume_m3: 0.0,
+            high_value: false,
         };
         let item = Item {
             id,
@@ -3381,6 +3415,9 @@ impl SimWorld {
                 is_nonsort: false,
                 bad_barcode: false,
                 retry_count: 0,
+                mass_kg: 0.0,
+                volume_m3: 0.0,
+                high_value: false,
             },
             node: spawn_at,
             progress: 0.0,
@@ -3671,6 +3708,9 @@ impl SimWorld {
                 is_nonsort: true,
                 bad_barcode: false,
                 retry_count: 0,
+                mass_kg: 0.0,
+                volume_m3: 0.0,
+                high_value: false,
             },
             node: spawn_at,
             progress: 0.0,
@@ -3756,6 +3796,11 @@ impl SimWorld {
             is_nonsort: false,
             bad_barcode: false,
             retry_count: 0,
+            // A KTYa is an aggregate: its volume and mass live on the node that
+            // filled it, not on these placeholder attributes.
+            mass_kg: 0.0,
+            volume_m3: 0.0,
+            high_value: false,
         };
         self.items.insert(
             id,

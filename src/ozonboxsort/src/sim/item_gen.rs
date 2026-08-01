@@ -58,6 +58,45 @@ impl ShapeKind {
         }
     }
 
+    /// Bounding-box volume in m³ for a parcel whose longest side is `max_side_mm`.
+    ///
+    /// The other two sides are expressed as fractions of the longest one, per
+    /// shape: a rod is long and thin, an envelope is wide and flat, a box is
+    /// roughly cubic. These are the same proportions libobj draws.
+    pub fn bounding_volume_m3(self, max_side_mm: f32) -> f32 {
+        let l = (max_side_mm / 1000.0).max(1e-4);
+        let (w_frac, h_frac) = match self {
+            ShapeKind::Korobka => (0.72, 0.55),
+            ShapeKind::SoftPack => (0.68, 0.30),
+            // Flat by definition — thickness is a few per cent of the length.
+            ShapeKind::Konvert => (0.70, 0.06),
+            ShapeKind::Cylinder => (0.38, 0.38),
+            ShapeKind::IrregularFilm => (0.65, 0.40),
+            ShapeKind::Rod => (0.14, 0.14),
+            ShapeKind::Round => (1.0, 1.0),
+        };
+        l * (l * w_frac) * (l * h_frac)
+    }
+
+    /// How much of its own bounding box the parcel really occupies.
+    ///
+    /// A sphere fills about half of the cube around it, a rod rather less once
+    /// it is lying among others; a box fills nearly all of it. Multiplying the
+    /// bounding volume by this is what stops soft and round goods from being
+    /// counted as if they packed like cartons.
+    pub fn packing_factor(self) -> f32 {
+        match self {
+            ShapeKind::Korobka => 0.95,
+            // Compressible: a soft pack settles into gaps other goods leave.
+            ShapeKind::SoftPack => 0.80,
+            ShapeKind::Konvert => 0.90,
+            ShapeKind::Cylinder => 0.72,
+            ShapeKind::IrregularFilm => 0.70,
+            ShapeKind::Rod => 0.55,
+            ShapeKind::Round => 0.52,
+        }
+    }
+
     /// Closest [`TovarShape`] for object-trace / libobj calls.
     pub fn to_tovar_shape(self) -> TovarShape {
         match self {
@@ -81,6 +120,18 @@ pub struct ItemAttrs {
     pub bad_barcode: bool,
     /// Recirculation attempts used (§2.6).
     pub retry_count: u8,
+    /// Mass, kg. Capped at 10 kg per parcel by the brief; the mean is taken at
+    /// half the cap for want of a distribution (Q&A [48:58], "средняя масса —
+    /// давайте условно возьмём просто в два раза меньше"). Drives KTYa closing
+    /// alongside volume, since a box fills by whichever limit it reaches first.
+    pub mass_kg: f32,
+    /// Volume, m³ — what actually decides how many parcels fit in a KTYa.
+    pub volume_m3: f32,
+    /// High-value goods (phones and the like) that are kept off the autosorter
+    /// and hand-sorted at a dedicated station: "никто его не кинет в коробку"
+    /// (Q&A [61:33]). This is the concrete content of the brief's "тип
+    /// содержимого" nonsort reason.
+    pub high_value: bool,
 }
 
 pub fn roll_shape(mix: &ShapeMix, rng: &mut impl Rng) -> ShapeKind {
@@ -187,6 +238,16 @@ pub fn generate_item_attrs_cdf(
 
     let is_nonsort = false; // §2.5: decided at Scanner junction, not at spawn.
 
+    // Volume from the actual shape rather than a drawn number: the longest side
+    // is known, and each shape has a characteristic way of filling the box
+    // around it. A envelope of 300 mm is nothing like a cylinder of 300 mm, and
+    // it is that difference which makes a KTYa hold a variable parcel count at a
+    // near-constant volume (Q&A [37:09], [42:09]).
+    let volume_m3 = shape.bounding_volume_m3(max_side_mm) * shape.packing_factor();
+    // Mass follows volume at an assumed mean density, then takes the brief's cap.
+    let mass_kg = (volume_m3 * params.parcel_density_kg_m3).min(params.max_parcel_mass_kg);
+    let high_value = rng.gen::<f32>() < params.p_high_value;
+
     ItemAttrs {
         shape,
         direction,
@@ -194,18 +255,35 @@ pub fn generate_item_attrs_cdf(
         is_nonsort,
         bad_barcode,
         retry_count: 0,
+        mass_kg,
+        volume_m3,
+        high_value,
     }
 }
 /// Instant nonsort at scan gate (§2.5).
-/// Aggregate base `p_nonsort` ≈ 4% includes size>320. Hard size gate is required
-/// by [У]; residual among in-gauge items is calibrated assuming ~2% oversize share.
+///
+/// The 100k/h figure is the flow *inside the KTYa* arriving at this block: the
+/// organisers place nonsort separation upstream, in the adjacent block where
+/// KTYa and rollcages are split apart, so parcels that were never sortable do
+/// not enter here at all (Q&A [15:26], "100 тысяч это без учёта нонсорт
+/// товаров"). What remains is what this facility itself fails to sort: over
+/// gauge, and — separately — the high-value goods that are deliberately kept
+/// off the autosorter.
+///
+/// `p_nonsort` is therefore the residual among in-gauge parcels, not a share of
+/// the inbound stream. Subtracting an "oversize share" from it, as the previous
+/// calibration did, would double-count a population that is no longer present.
 pub fn scan_nonsort_probability(attrs: &ItemAttrs, params: &SimParams) -> f32 {
     if attrs.max_side_mm > 320.0 {
         return 1.0;
     }
-    let oversize_share = 0.02_f32;
-    let p = params.p_nonsort.clamp(0.0, 1.0);
-    ((p - oversize_share) / (1.0 - oversize_share).max(1e-3)).clamp(0.0, 1.0)
+    // High-value goods are pulled off the line by policy, not by chance: a phone
+    // is hand-sorted "бережно, с любовью" and never dropped into a chute
+    // (Q&A [61:33]).
+    if attrs.high_value {
+        return 1.0;
+    }
+    params.p_nonsort.clamp(0.0, 1.0)
 }
 
 #[cfg(test)]
@@ -224,5 +302,57 @@ mod item_gen_tests {
         assert!(a.direction < params.num_directions);
         let d = roll_direction(&params, &mut rng);
         assert!(d < params.num_directions);
+    }
+}
+
+#[cfg(test)]
+mod volume_calibration {
+    use super::*;
+    use crate::sim::params::SimParams;
+    use rand::rngs::SmallRng;
+    use rand::SeedableRng;
+
+    /// A KTYa filled by geometry must land near the brief's ≈27 parcels.
+    ///
+    /// The count is now an outcome of shape volumes rather than a drawn number
+    /// (Q&A [37:09]), so nothing keeps it near the briefed figure except the
+    /// geometry itself. If a shape's proportions or the packing efficiency
+    /// drift, this is where it shows — and the headline "≈27 per KTYa" quietly
+    /// becoming 55 is exactly the kind of error that survives review otherwise.
+    #[test]
+    fn ktya_holds_about_27_parcels() {
+        let params = SimParams::analytics();
+        let mut rng = SmallRng::seed_from_u64(11);
+        let (cdf, sum) = build_dir_cdf(&params);
+
+        let mut boxes = 0u32;
+        let mut parcels = 0u32;
+        let mut heaviest = 0.0f32;
+        for _ in 0..400 {
+            let (mut v, mut m, mut n) = (0.0f32, 0.0f32, 0u32);
+            loop {
+                let a = generate_item_attrs_cdf(&params, &cdf, sum, &mut rng);
+                if params.ktya_is_full(v, m, &a) {
+                    break;
+                }
+                v += a.volume_m3;
+                m += a.mass_kg;
+                n += 1;
+            }
+            heaviest = heaviest.max(m);
+            parcels += n;
+            boxes += 1;
+        }
+        let mean = parcels as f32 / boxes as f32;
+        assert!(
+            (18.0..38.0).contains(&mean),
+            "mean KTYa fill {mean:.1} parcels, expected ≈27 (§3а.3)"
+        );
+        // The box must stay liftable: 30 kg is a hard limit on the equipment.
+        assert!(
+            heaviest <= params.max_ktya_mass_kg,
+            "a KTYa reached {heaviest:.1} kg over the {} kg cap",
+            params.max_ktya_mass_kg
+        );
     }
 }

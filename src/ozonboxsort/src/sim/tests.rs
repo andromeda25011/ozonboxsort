@@ -179,7 +179,17 @@ fn analytics_params_match_spec() {
     let p = SimParams::analytics();
     assert_eq!(p.target_items_per_hour, 100_000.0);
     assert_eq!(p.num_directions, 400);
-    assert_eq!(p.p_nonsort, 0.04);
+    // Residual in-house rejects, not a share of the inbound stream: unsortable
+    // goods are separated upstream and never reach this block (Q&A [15:26]).
+    assert_eq!(p.p_nonsort, 0.02);
+    assert_eq!(p.p_high_value, 0.004);
+    // A KTYa is capped by what the equipment can lift, and the sizing of every
+    // downstream handler depends on it holding.
+    assert_eq!(p.max_ktya_mass_kg, 30.0);
+    assert_eq!(p.max_parcel_mass_kg, 10.0);
+    // Ten sorters covered the target only while 4% of the stream was written off
+    // as inbound nonsort and planned service was ignored (Q&A [42:09]).
+    assert_eq!(p.sorters_required(), 12);
     assert_eq!(p.p_scrap, 0.20);
     assert_eq!(p.fill_mean, 24.0);
     assert_eq!(p.fill_min, 12.0);
@@ -188,7 +198,10 @@ fn analytics_params_match_spec() {
     assert_eq!(p.cap_ship_buffer, 300);
     assert_eq!(p.rollcage_capacity, 24);
     assert_eq!(p.items_per_truck_in, 17_280);
-    assert_eq!(p.pallets_per_truck_out, 16);
+    // The 16+16 split is not fixed and spare slots may take pallets
+    // (Q&A [19:20], [20:23]); with nonsort gone the trailer is all pallets,
+    // which is what moves the bottleneck off the gates and onto the sorter.
+    assert_eq!(p.pallets_per_truck_out, 32);
     assert_eq!(p.rollcages_per_truck_out, 16);
 }
 
