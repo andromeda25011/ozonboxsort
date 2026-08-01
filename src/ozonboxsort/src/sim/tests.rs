@@ -62,18 +62,28 @@ fn induction_and_recirc_use_conveyors_not_buffers() {
         );
     }
     // Each island has a §2.6 U-loop row immediately south of the scanner.
-    for i in 0..DEMO_SORTERS {
-        let y = 3 + i * 42;
-        let scan = map
-            .tiles()
-            .find(|t| t.kind == TileKind::Scanner && t.pos.y == y)
-            .expect("scanner");
+    //
+    // Found from the scanners themselves rather than from a hardcoded row
+    // pitch: the islands moved when the chutes went up to the mezzanine, and a
+    // test written against the old spacing stops checking anything real long
+    // before it starts failing.
+    let scanners: Vec<_> = map
+        .tiles()
+        .filter(|t| t.kind == TileKind::Scanner)
+        .collect();
+    assert_eq!(
+        scanners.len(),
+        DEMO_SORTERS as usize,
+        "one scanner per island"
+    );
+    for scan in scanners {
         let loop_cell = map
-            .get_at(CellPos::new(scan.pos.x, y - 1))
-            .expect("recirc loop cell south of scanner");
+            .get_at(CellPos::at_level(scan.pos.x, scan.pos.y - 1, scan.pos.level))
+            .unwrap_or_else(|| panic!("no recirc loop cell south of scanner at {:?}", scan.pos));
         assert!(
             loop_cell.kind.is_conveyor(),
-            "recirc south of scanner should be conveyor/tee, got {:?}",
+            "recirc south of scanner at {:?} should be conveyor/tee, got {:?}",
+            scan.pos,
             loop_cell.kind
         );
     }
@@ -350,9 +360,15 @@ fn sorter_does_not_reach_foreign_direction_chutes() {
         .tiles()
         .find(|t| t.kind == TileKind::Sink && t.sink_dir == 0)
         .expect("chute0");
+    // Island 0's sorter is the northernmost one, not "the one on chute 0's row":
+    // with the chutes on the mezzanine a chute shares no row with any sorter, so
+    // matching on `y` silently picked whichever sorter happened to line up and
+    // then reported it reaching foreign directions.
+    let _ = sink0;
     let sorter0 = map
         .tiles()
-        .find(|t| t.kind == TileKind::Sorter && t.pos.y == sink0.pos.y)
+        .filter(|t| t.kind == TileKind::Sorter)
+        .min_by_key(|t| t.pos.y)
         .expect("sorter0")
         .node_id();
     let mut seen = std::collections::HashSet::new();
@@ -547,10 +563,24 @@ fn belt_size_matches_cargo_gauge() {
         .filter(|t| t.kind == TileKind::Sink)
         .map(|t| t.pos.y)
         .collect();
+    // Takeaway belts sit beside the chutes, on the chutes' own storey. Matching
+    // by column alone also caught the level-2 distribution gallery that crosses
+    // overhead, which carries loose parcels and is rightly M gauge.
+    let chute_level = map
+        .tiles()
+        .find(|t| t.kind == TileKind::Sink)
+        .map(|t| t.pos.level)
+        .expect("chutes exist");
     let takeaway: Vec<_> = map
         .tiles()
         .filter(|t| {
-            t.kind.is_conveyor() && t.pos.x == CHUTE_X + 1 && chute_rows.contains(&t.pos.y)
+            t.kind.is_conveyor()
+                && t.pos.level == chute_level
+                && chute_rows.contains(&t.pos.y)
+                && map
+                    .get_at(CellPos::at_level(t.pos.x - 1, t.pos.y, chute_level))
+                    .map(|w| w.kind == TileKind::Sink)
+                    .unwrap_or(false)
         })
         .collect();
     assert!(
@@ -572,24 +602,43 @@ fn belt_size_matches_cargo_gauge() {
     // pallets south to the ship buffer, so it is the pallet-gauge run (§4.1).
     // Its cells are L except at the island diverts, which are junctions and one
     // cell wide by construction.
+    // Ground floor only: the level-2 distribution gallery crosses this column
+    // overhead, and it carries loose parcels rather than pallets.
     let pallet_col: Vec<_> = map
         .tiles()
-        .filter(|t| t.kind.is_conveyor() && t.pos.x == PALLET_X + 1)
+        .filter(|t| t.kind.is_conveyor() && t.pos.x == PALLET_X + 1 && t.pos.level == 0)
         .collect();
     assert!(!pallet_col.is_empty(), "no pallet column east of the palletizers");
-    let l_cells = pallet_col
-        .iter()
-        .filter(|t| t.size == TileSize::L)
-        .count();
     let junctions = pallet_col
         .iter()
         .filter(|t| t.kind == TileKind::ConveyorTee)
         .count();
-    assert!(
-        l_cells > pallet_col.len() / 2,
-        "pallet column should be mostly L (pallet 800×1200): {l_cells} of {}",
-        pallet_col.len()
-    );
+    // Straight runs carry the pallet and must be L (800×1200); junctions are
+    // single cells by construction and cannot be.
+    //
+    // Counting both together made this a test of island spacing rather than of
+    // gauge: junctions sit on every island row and every mezzanine landing row,
+    // and once those rows crowded together the share of L fell below half with
+    // no straight run having changed size.
+    let straights: Vec<_> = pallet_col
+        .iter()
+        .filter(|t| t.kind != TileKind::ConveyorTee)
+        .collect();
+    // An L needs two clear rows. Where a junction sits directly below, only an
+    // M fits — that is the layout being dense, not the gauge being wrong, so the
+    // check is that no straight is needlessly narrow: every M must have a
+    // junction immediately south of it.
+    for t in &straights {
+        if t.size == TileSize::L {
+            continue;
+        }
+        let below = map.get_at(CellPos::at_level(t.pos.x, t.pos.y + 1, t.pos.level));
+        assert!(
+            below.map(|b| b.kind == TileKind::ConveyorTee).unwrap_or(false),
+            "pallet column straight at {:?} is M with room for an L (pallet 800×1200)",
+            t.pos
+        );
+    }
     // One divert per island plus the ship row; anything else means the column
     // broke into pieces and pallets would be stranded.
     assert_eq!(
@@ -606,9 +655,19 @@ fn belt_size_matches_cargo_gauge() {
         );
     }
 
+    // A gate approach is the belt that feeds a gate, so it is identified by
+    // having one to its east — not by sitting in that column, which the
+    // mezzanine landing runs also cross on their way west to the spine.
     let gate_approach: Vec<_> = map
         .tiles()
-        .filter(|t| t.kind.is_conveyor() && t.pos.x == GATE_FEED_X + 1)
+        .filter(|t| {
+            t.kind.is_conveyor()
+                && t.pos.level == 0
+                && map
+                    .get_at(CellPos::at_level(t.pos.x + 2, t.pos.y, 0))
+                    .map(|e| e.kind == TileKind::DockOut)
+                    .unwrap_or(false)
+        })
         .collect();
     assert_eq!(gate_approach.len(), DEMO_GATES as usize);
     for t in &gate_approach {

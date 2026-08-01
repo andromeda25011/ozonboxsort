@@ -28,6 +28,16 @@ pub struct AreaScheme {
     pub line_y0: i32,
     /// Building width in cells (`W`, fixed layout columns).
     pub width: i32,
+    /// Column the island lifts rise in.
+    pub mezz_lift_x: i32,
+    /// Column of the outbound spine.
+    pub spine_x: i32,
+}
+
+/// West edge of island `i`'s chute block on the mezzanine.
+fn mezz_block_x0(island: i32) -> i32 {
+    crate::map::demo::SCAN_X + 5 + 2 * DEMO_SORTERS
+        + island * crate::map::demo::MEZZ_BLOCK_PITCH
 }
 
 /// Analytical prediction: envelope, per-zone m², derived aggregates.
@@ -76,10 +86,11 @@ impl AreaScheme {
             n_docks: 8,
             trunk_lanes: 10,
             line_y0: 3,
-            // GATE_X + 6 with TRUNK_LANES=10 → SCAN_X=23 → GATE_X=43 → width 49.
-            // GATE_X gained three columns when the KTYa takeaway, palletizer outfeed
-            // and gate approach became L belts (§4.1); each L spans two columns.
-            width: 49,
+            // The mezzanine sets the width now: ten chute blocks side by side,
+            // east of the dispatch columns. `GATE_X + 6` no longer binds.
+            width: 110,
+            mezz_lift_x: crate::map::demo::SCAN_X + 5,
+            spine_x: crate::map::demo::SPINE_X,
         }
     }
 
@@ -92,11 +103,17 @@ impl AreaScheme {
             self.n_docks,
         );
         let k = self.trunk_lanes.max(1);
-        let pitch = c + 2;
+        // With the chutes on the mezzanine an island is just its scan line plus
+        // the recirculation row above it, so islands sit three rows apart
+        // instead of `C + 2`. The chute stack no longer sets the building's
+        // height either — it sets the mezzanine's, and the ground floor below is
+        // sized by the landing rows the blocks discharge onto, one per island.
+        let pitch = crate::map::demo::LINE_PITCH;
+        let mezz_bottom = crate::map::demo::MEZZ_Y0 + c + ns;
 
         // §2 building envelope.
         let y_last = self.line_y0 + (ns - 1) * pitch;
-        let ship_y = y_last + c + 4;
+        let ship_y = y_last.max(mezz_bottom) + 4;
         let gate_hi = ship_y + 2 * g;
         let manual_y = gate_hi + 3;
         let h = manual_y + 6;
@@ -113,7 +130,21 @@ impl AreaScheme {
             + trunk
             + 3 * ns // §2.6 recirculation loops
             + 2 * ns // island exit (scan tee + post-sorter belt)
-            + ns * c // chute feed column
+            // Mezzanine, per island: the gallery run on level 2 from the lift to
+            // its block, five lift cells (three at the rise, two at the drop),
+            // the feed lane down the block, the pickup column on to the landing
+            // row, and the pallet run west from the palletizer to the spine.
+            + (0..ns)
+                .map(|i| {
+                    let block_x0 = mezz_block_x0(i);
+                    let gallery = block_x0 - (self.mezz_lift_x + 1);
+                    let pickup = i + 1;
+                    let pallet_run = (block_x0 + 1) - (self.spine_x + 1);
+                    // +1 spine divert on the landing row, +1 belt between the
+                    // down lift and the sealer.
+                    gallery + 5 + c + pickup + pallet_run + 2
+                })
+                .sum::<i32>()
             // KTYa takeaway belts (§4.1): one L tile per pair of chute rows, 4 m² each.
             + ns * (c / 2) * 4
             + ns * c // pickup merge column

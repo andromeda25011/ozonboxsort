@@ -2707,10 +2707,13 @@ impl SimWorld {
         scanner: NodeId,
         neighbors: &[NodeId],
     ) -> Option<NodeId> {
-        let exit = NodeId(scanner.0 + 1, scanner.1);
-        let loop_ne = NodeId(scanner.0 + 1, scanner.1 - 1);
-        let loop_nw = NodeId(scanner.0 - 1, scanner.1 - 1);
-        let approach = NodeId(scanner.0 - 1, scanner.1);
+        // The recirculation loop is a local detour around one scanner, so it
+        // stays on that scanner's storey.
+        let lvl = scanner.2;
+        let exit = NodeId(scanner.0 + 1, scanner.1, lvl);
+        let loop_ne = NodeId(scanner.0 + 1, scanner.1 - 1, lvl);
+        let loop_nw = NodeId(scanner.0 - 1, scanner.1 - 1, lvl);
+        let approach = NodeId(scanner.0 - 1, scanner.1, lvl);
 
         if from == scanner {
             if neighbors.contains(&exit) {
@@ -3768,7 +3771,7 @@ impl SimWorld {
             .first()
             .copied()
             .or_else(|| self.manual_sort_node())
-            .unwrap_or(NodeId(0, 0));
+            .unwrap_or(NodeId(0, 0, 0));
         let id = self.next_item_id;
         self.next_item_id += 1;
         let roll = Item {
@@ -4664,7 +4667,7 @@ mod orbit_regression {
             .find(|n| n.kind == TileKind::Sorter)
             .map(|n| n.id)
             .expect("demo map has sorters");
-        let tee = NodeId(sorter.0 - 1, sorter.1);
+        let tee = NodeId(sorter.0 - 1, sorter.1, sorter.2);
         assert!(w.nodes.contains_key(&tee), "tee west of sorter exists");
 
         // Fill the sorter to capacity.

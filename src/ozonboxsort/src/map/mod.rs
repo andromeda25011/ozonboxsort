@@ -230,8 +230,10 @@ impl TileKind {
             TileKind::Scanner => 4,
             TileKind::Sorter => 8,
             TileKind::Buffer => 6,
-            // Carrier holds a few parcels at a time, like a short belt.
-            TileKind::Lift => 4,
+            // Carriers in transit at once: 6 m of rise at 0.4 m pitch. Four was
+            // a guess, and it made the lift narrower than the feed column it
+            // replaced.
+            TileKind::Lift => 15,
             TileKind::ShipBuffer => 300, // pallets (§3а.9)
             TileKind::Seal => 4,
             // Open KTYa waiting to form a pallet. Must hold a whole pallet:
@@ -263,8 +265,13 @@ impl TileKind {
             TileKind::Scanner => 0.18,
             TileKind::Sorter => 0.36,
             TileKind::Buffer => 0.08,
-            // Rated to the sorter it serves: one island's stream, ~0.36 s/parcel.
-            TileKind::Lift => 0.36,
+            // Discharge tact of a continuous vertical conveyor: carrier pitch
+            // over belt speed, 0.4 m / 1.5 m/s. That is the machine's own
+            // physics — 13.5k parcels/h, comfortably over an island's 10k. The
+            // previous 0.36 s was copied from the sorter's rate, which is not
+            // what a lift does, and at the more obvious 0.5 m / 1.2 m/s it
+            // would have run at 8.6k and throttled the island it serves.
+            TileKind::Lift => 0.27,
             TileKind::ShipBuffer => 0.05,
             TileKind::Seal => 3.6,
             TileKind::Palletizer => 8.0,
@@ -371,7 +378,7 @@ impl Tile {
     }
 
     pub fn node_id(&self) -> NodeId {
-        NodeId(self.pos.x, self.pos.y)
+        NodeId(self.pos.x, self.pos.y, self.pos.level)
     }
 
     /// Occupancy cap. L belts/buffers are takeaway/mainline (denser than singulated M).
@@ -408,11 +415,17 @@ impl Tile {
 /// `Ord` is derived so the sim can key nodes in a `BTreeMap` for deterministic,
 /// seed-reproducible iteration (HashMap order is randomized per process).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub struct NodeId(pub i32, pub i32);
+/// Identity of a placed tile: x, y and storey.
+///
+/// The storey is part of the identity, not decoration. Without it two tiles in
+/// the same column on different levels share an id and silently overwrite each
+/// other in every map keyed by `NodeId` — occupancy, adjacency, node state — so
+/// a mezzanine could not be built at all.
+pub struct NodeId(pub i32, pub i32, pub i8);
 
 impl NodeId {
     pub fn pos(self) -> CellPos {
-        CellPos::new(self.0, self.1)
+        CellPos::at_level(self.0, self.1, self.2)
     }
 }
 
