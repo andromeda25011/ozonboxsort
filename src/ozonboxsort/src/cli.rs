@@ -498,6 +498,10 @@ pub fn run_bench(mut args: BenchArgs) -> Result<(), String> {
     let map = load_map(args.map_path.as_ref())?;
     let map_name = map.name.clone();
     let area = AreaReport::compute(&map);
+    // Equipment inventory and its cost do not depend on the run, so they are
+    // taken before the map moves into the world.
+    let econ_breakdown = crate::map::economics::Economics::equipment_breakdown(&map);
+    let econ_map = map.clone();
     let report = validate_map(&map);
     if !report.ok {
         let errs = report
@@ -936,6 +940,35 @@ pub fn run_bench(mut args: BenchArgs) -> Result<(), String> {
             "  dropped      {:>10.0} /h",
             rate(d_dropped, measure_h)
         );
+
+        // §Economics (Q&A [17:38], [28:37]): what the facility costs to build
+        // and run, and what that makes one parcel cost to handle. Equipment is
+        // counted from the map, so the figures move with the layout rather than
+        // being maintained by hand beside it.
+        let econ = crate::map::economics::Economics::from_map(
+            &econ_map,
+            r_sorted as f32,
+            params.n_manual_workers + 20,
+        );
+        println!();
+        println!(
+            "economics      capex {:.0} M₽ (equipment {:.0} + building {:.0})  ·  opex {:.0} M₽/yr",
+            econ.capex_mrub(),
+            econ.equipment_mrub,
+            econ.building_mrub,
+            econ.opex_mrub_year()
+        );
+        println!(
+            "               {:.2} ₽/parcel automated  vs  {:.2} ₽/parcel by hand  ·  staff {} vs {}  ·  payback {:.1} yr",
+            econ.cost_per_parcel_rub,
+            econ.manual_cost_per_parcel_rub,
+            econ.headcount,
+            econ.manual_headcount,
+            econ.payback_years
+        );
+        for (kind, count, cost) in econ_breakdown.iter().take(5) {
+            println!("                 {:<12} x{:<5} {:>7.0} M₽", kind.label(), count, cost);
+        }
     }
 
     if let Some(path) = &args.csv {
