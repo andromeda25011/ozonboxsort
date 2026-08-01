@@ -51,6 +51,7 @@ pub enum LocKey {
     ActionDirUp,
     ActionLang,
     ActionPreview,
+    ActionZones,
     FooterHint,
 }
 
@@ -86,6 +87,8 @@ pub fn t(lang: Lang, key: LocKey) -> &'static str {
         (Lang::En, LocKey::ActionDirUp) => "Dir +",
         (Lang::Ru, LocKey::ActionLang) => "Язык",
         (Lang::En, LocKey::ActionLang) => "Lang",
+        (Lang::Ru, LocKey::ActionZones) => "Зоны",
+        (Lang::En, LocKey::ActionZones) => "Zones",
         (Lang::Ru, LocKey::ActionPreview) => "3D товар",
         (Lang::En, LocKey::ActionPreview) => "3D item",
         (Lang::Ru, LocKey::FooterHint) => {
@@ -191,6 +194,25 @@ pub fn status_preview_on(lang: Lang) -> String {
                 .into()
         }
         Lang::En => "3D mode on: the run pauses at every rescan face turn".into(),
+    }
+}
+
+/// Service / welfare floor the layout needs, against the free space it has.
+pub fn status_zones(lang: Lang, needed_m2: f32, free_m2: f32) -> String {
+    let fits = needed_m2 <= free_m2;
+    match lang {
+        Lang::Ru if fits => format!(
+            "Служебные зоны: {needed_m2:.0} м² (обслуживание, персонал, промхранение, пресс, склад тары) — помещаются в {free_m2:.0} м² свободных"
+        ),
+        Lang::Ru => format!(
+            "Служебные зоны: {needed_m2:.0} м² не помещаются в {free_m2:.0} м² свободных — залу не хватает площади"
+        ),
+        Lang::En if fits => format!(
+            "Service areas: {needed_m2:.0} m² (maintenance, staff, staging, baling, tare store) fit in {free_m2:.0} m² free"
+        ),
+        Lang::En => format!(
+            "Service areas: {needed_m2:.0} m² do not fit in {free_m2:.0} m² free — the hall is short of floor"
+        ),
     }
 }
 

@@ -157,6 +157,22 @@ pub struct SimParams {
     pub cap_ship_buffer: u32,
     pub rollcage_capacity: u32,
     pub init_tare_pool: u32,
+    /// Empty KTYa the yard can hold before the erectors must stop, boxes.
+    ///
+    /// Empty tare is bulky and it is what the organisers warned teams miss:
+    /// "постоянно нужно ставить и вынимать эти коробки пустые... если
+    /// динамически посчитаете, они очень быстро могут накопиться" (Q&A [67:25]).
+    /// Folded flat and stacked, a KTYa footprint holds a few dozen, so this is
+    /// floor area expressed in boxes rather than an arbitrary ceiling.
+    pub cap_tare_store: u32,
+    /// Damaged KTYa the baling area can hold before it must be cleared, boxes.
+    ///
+    /// Scrap was only ever counted. Left to pile up it takes floor — the other
+    /// half of the same warning — so it now occupies a bounded space that has to
+    /// be emptied at `scrap_bale_per_h`.
+    pub cap_scrap_store: u32,
+    /// Rate the baler clears damaged boxes, boxes/h [Д].
+    pub scrap_bale_per_h: f32,
     pub init_pallet_pool: u32,
     /// Purchased empty pallets per hour to close §5 balance (~25/h).
     pub pallet_buy_per_h: f32,
@@ -317,6 +333,12 @@ impl SimParams {
             cap_ship_buffer: 300,
             rollcage_capacity: 24,
             init_tare_pool: 1_000,
+            // ~120 m² of stacking at ~35 flat-folded boxes per m² [Д].
+            cap_tare_store: 4_200,
+            // ~40 m² beside the baler.
+            cap_scrap_store: 1_400,
+            // One baling press, ~40 s a cycle of a dozen boxes [Д].
+            scrap_bale_per_h: 1_080.0,
             init_pallet_pool: 500,
             pallet_buy_per_h: 25.0,
             consolidation_rule: 4,
@@ -355,6 +377,9 @@ impl SimParams {
             .max(40.0) as u32;
         // Tare/erector follow √scale: direction count stays 400, so open-KTYa
         // demand does not shrink linearly with parcel volume (interactive used to starve).
+        self.cap_tare_store = ((self.cap_tare_store as f32) / s.sqrt()).round().max(1.0) as u32;
+        self.cap_scrap_store = ((self.cap_scrap_store as f32) / s.sqrt()).round().max(1.0) as u32;
+        self.scrap_bale_per_h /= s.sqrt();
         self.init_tare_pool = ((self.init_tare_pool as f32) / s.sqrt())
             .round()
             .max(200.0) as u32;

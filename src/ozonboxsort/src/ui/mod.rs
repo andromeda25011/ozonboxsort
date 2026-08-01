@@ -81,6 +81,11 @@ pub enum ActionKind {
     Lang,
     /// Toggle the in-window libobj 3D preview of the selected parcel.
     Preview,
+    /// Report the service and welfare floor the layout needs (Q&A [09:33],
+    /// [47:39]). On demand rather than always on: these areas are computed
+    /// against the free space, not drawn as tiles, so showing them beside the
+    /// per-tile breakdown would read as if the same floor were counted twice.
+    Zones,
 }
 
 /// UI is built once the Cyrillic font asset is actually in memory.
@@ -228,6 +233,7 @@ fn setup_ui(commands: &mut Commands, assets: &GameAssets, lang: Lang) {
                 (ActionKind::Validate, LocKey::ActionValidate, BtnKind::Normal),
                 (ActionKind::RunStop, LocKey::ActionStart, BtnKind::Primary),
                 (ActionKind::Preview, LocKey::ActionPreview, BtnKind::Normal),
+                (ActionKind::Zones, LocKey::ActionZones, BtnKind::Normal),
             ] {
                 let label = t(lang, key).to_string();
                 let mut entity = p.spawn((
@@ -831,6 +837,21 @@ pub fn action_clicks(
             // stores, so it lives in `apply_preview_request`; here we only raise
             // the request flag.
             ActionKind::Preview => preview.toggle_requested = true,
+            ActionKind::Zones => {
+                use crate::map::area::{service_areas, AreaReport};
+                let report = AreaReport::compute(&map.0);
+                let machines = map.0.tiles().filter(|t| t.kind.is_machine()).count();
+                let areas = service_areas(
+                    machines,
+                    params.0.n_manual_workers + 20,
+                    params.0.cap_tare_store,
+                    params.0.cap_scrap_store,
+                );
+                let total: f32 = areas.iter().map(|(_, m2)| *m2).sum();
+                // Reported against free floor, because that is where they sit —
+                // if they did not fit, the layout would owe the difference.
+                editor.status = i18n::status_zones(*lang, total, report.free_m2);
+            }
         }
     }
 }

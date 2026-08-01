@@ -198,3 +198,130 @@ mod tests {
         assert!((zsum - r.placed_cells as f32 * CELL_M2).abs() < 1.0);
     }
 }
+
+/// Floor the facility needs beyond its equipment: service, welfare, staging.
+///
+/// The organisers listed these by name — "габарит прохода под этот палет... если
+/// потоки будут встречные, они должны разойтись... места промежуточного
+/// хранения — эти площади нужно учесть" (Q&A [09:33]), and "если для
+/// обслуживания или эксплуатации оборудования нужны дополнительные площади —
+/// конечно, они должны быть учтены. Если какие-то комнаты персонала
+/// обслуживающего — тоже да" (Q&A [47:39]).
+///
+/// They are not tiles: a maintenance clearance is the absence of anything, and
+/// drawing it as equipment would double-count the floor it occupies. They are
+/// computed against the free area instead, which is why they are reported on
+/// demand rather than folded into the per-zone table — otherwise the same square
+/// metre would appear twice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServiceArea {
+    /// Working clearance around machines that need opening up.
+    EquipmentService,
+    /// Break room, lockers, welfare for the crew on shift.
+    StaffRooms,
+    /// Intermediate staging: pallets set down between operations.
+    Staging,
+    /// Baler and the damaged-box pile it works through (§4.3).
+    ScrapBaling,
+    /// Empty KTYa store feeding the erectors (§4.4).
+    TareStore,
+}
+
+impl ServiceArea {
+    pub const ORDER: [ServiceArea; 5] = [
+        ServiceArea::EquipmentService,
+        ServiceArea::StaffRooms,
+        ServiceArea::Staging,
+        ServiceArea::ScrapBaling,
+        ServiceArea::TareStore,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ServiceArea::EquipmentService => "equipment service clearance",
+            ServiceArea::StaffRooms => "staff rooms",
+            ServiceArea::Staging => "intermediate staging",
+            ServiceArea::ScrapBaling => "scrap baling",
+            ServiceArea::TareStore => "empty tare store",
+        }
+    }
+}
+
+/// Service floor, m², sized from the plant it serves rather than assumed.
+///
+/// `machines` is the count of maintainable equipment, `staff` the crew on
+/// shift, and the tare and scrap figures come from the stores' own capacities so
+/// that changing them in `params.ron` moves the area too.
+pub fn service_areas(
+    machines: usize,
+    staff: u32,
+    tare_boxes: u32,
+    scrap_boxes: u32,
+) -> Vec<(ServiceArea, f32)> {
+    // A machine needs roughly a metre of standing room on the side that opens.
+    const SERVICE_M2_PER_MACHINE: f32 = 2.4;
+    // Break room, lockers and sanitary provision per person on shift [Д].
+    const M2_PER_STAFF: f32 = 3.0;
+    // Flat-folded KTYa stack about 35 to the square metre [Д].
+    const BOXES_PER_M2: f32 = 35.0;
+    // Staging: pallets set down between operations, at one pallet footprint each.
+    const STAGING_PALLETS: f32 = 40.0;
+    const PALLET_M2: f32 = 0.8 * 1.2;
+
+    vec![
+        (
+            ServiceArea::EquipmentService,
+            machines as f32 * SERVICE_M2_PER_MACHINE,
+        ),
+        (ServiceArea::StaffRooms, staff as f32 * M2_PER_STAFF),
+        (ServiceArea::Staging, STAGING_PALLETS * PALLET_M2),
+        (
+            ServiceArea::ScrapBaling,
+            scrap_boxes as f32 / BOXES_PER_M2 + 12.0, // pile plus the press
+        ),
+        (ServiceArea::TareStore, tare_boxes as f32 / BOXES_PER_M2),
+    ]
+}
+
+#[cfg(test)]
+mod service_tests {
+    use super::*;
+    use crate::map::demo_map;
+    use crate::sim::SimParams;
+
+    /// The floor the organisers listed must actually exist in the layout.
+    ///
+    /// Maintenance clearance, staff rooms, staging, baling and the tare store
+    /// were absent from the breakdown entirely (Q&A [09:33], [47:39]). They are
+    /// not tiles — a clearance is the absence of one — so they are checked
+    /// against free space instead: if they did not fit, the hall would be short
+    /// of floor and the area figure would be understating the building.
+    #[test]
+    fn service_areas_fit_in_the_free_floor() {
+        let map = demo_map();
+        let report = AreaReport::compute(&map);
+        let params = SimParams::analytics();
+        let machines = map.tiles().filter(|t| t.kind.is_machine()).count();
+        let areas = service_areas(
+            machines,
+            params.n_manual_workers + 20,
+            params.cap_tare_store,
+            params.cap_scrap_store,
+        );
+        let needed: f32 = areas.iter().map(|(_, m2)| *m2).sum();
+        assert!(
+            needed > 0.0,
+            "service areas compute to nothing — the sizing inputs are not reaching them"
+        );
+        assert!(
+            needed <= report.free_m2,
+            "service floor {needed:.0} m² does not fit the {:.0} m² of free space",
+            report.free_m2
+        );
+        // Every listed area has to be sized, or one of them is quietly zero and
+        // the total looks fine while a room is missing.
+        for (zone, m2) in &areas {
+            assert!(*m2 > 0.0, "{} sized at zero m²", zone.label());
+        }
+    }
+}

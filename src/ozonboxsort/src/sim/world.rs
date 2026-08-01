@@ -360,6 +360,11 @@ pub struct OpsDiag {
     pub pallet_buffer: u32,
     pub kty_stage: u32,
     pub kty_stage_cap: u32,
+    /// Damaged boxes waiting on the baler, and what the area holds.
+    pub scrap_store: u32,
+    pub scrap_store_cap: u32,
+    /// What the empty-tare yard holds.
+    pub tare_store_cap: u32,
     pub inbound_trucks: u32,
     pub inbound_cargo: u32,
     pub outbound_trucks: u32,
@@ -487,6 +492,8 @@ pub struct SimWorld {
     dir_cdf_sum: f32,
     /// Empty KTYa tare available for chute opens (§3а.2).
     tare_pool: u32,
+    /// Damaged KTYa waiting to be baled (§4.3, Q&A [67:25]).
+    scrap_store: u32,
     /// Empty pallets for palletizer (§3а.8).
     pallet_pool: u32,
     /// Inbound pallets waiting depalletization.
@@ -568,6 +575,7 @@ impl Default for SimWorld {
             dir_cdf: Vec::new(),
             dir_cdf_sum: 0.0,
             tare_pool: 0,
+            scrap_store: 0,
             pallet_pool: 0,
             pallet_buffer: 0,
             kty_stage: 0,
@@ -1142,6 +1150,9 @@ impl SimWorld {
             pallet_buffer: self.pallet_buffer,
             kty_stage: self.kty_stage,
             kty_stage_cap: self.kty_stage_parcel_cap(),
+            scrap_store: self.scrap_store,
+            scrap_store_cap: self.params.cap_scrap_store,
+            tare_store_cap: self.params.cap_tare_store,
             inbound_trucks,
             inbound_cargo,
             outbound_trucks,
@@ -1302,11 +1313,18 @@ impl SimWorld {
             self.erector_next_fail_at =
                 self.erector_down_until + SimParams::sample_exp(self.params.mtbf_erector, &mut self.rng);
         }
-        let tare_cap = self.params.init_tare_pool.saturating_mul(2).max(self.params.init_tare_pool);
-        if self.time >= self.erector_down_until && self.tare_pool < tare_cap {
+        // Empty tare occupies floor, so the erectors stop when the store is
+        // full rather than making boxes into thin air (Q&A [67:25]). The cap is
+        // the yard's own capacity now, not a multiple of the starting pool.
+        if self.time >= self.erector_down_until && self.tare_pool < self.params.cap_tare_store {
             self.tare_pool = self.tare_pool.saturating_add(1);
             self.metrics.erector_made += 1;
         }
+        // The baler works the damaged pile down at its own rate. Without it the
+        // pile is a number that only grows; with it the floor it needs is
+        // bounded and visible.
+        let baled = (self.params.scrap_bale_per_h * dt / 3600.0).round() as u32;
+        self.scrap_store = self.scrap_store.saturating_sub(baled.max(1));
         self.schedule(self.time + dt, EventKind::ErectorTick);
     }
 
@@ -1668,8 +1686,15 @@ impl SimWorld {
         }
         if classified_scrap {
             self.metrics.scrap += 1;
-        } else {
+            self.scrap_store = self.scrap_store.saturating_add(1);
+        } else if self.tare_pool < self.params.cap_tare_store {
             self.tare_pool = self.tare_pool.saturating_add(1);
+        } else {
+            // Sound, but there is nowhere to stand it: the yard is full. A box
+            // with no floor goes to the baler like any other, which is the cost
+            // of undersizing the store rather than a number that grows past it.
+            self.metrics.scrap += 1;
+            self.scrap_store = self.scrap_store.saturating_add(1);
         }
     }
 
@@ -2908,6 +2933,7 @@ impl SimWorld {
             }
             self.tare_pool = self.tare_pool.saturating_sub(1);
             self.metrics.scrap += 1;
+            self.scrap_store = self.scrap_store.saturating_add(1);
             let fill = self
                 .params
                 .sample_dist_fill(&mut self.rng)

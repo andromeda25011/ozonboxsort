@@ -854,8 +854,11 @@ pub fn run_bench(mut args: BenchArgs) -> Result<(), String> {
             // trucks releasing, which looks like starvation everywhere upstream
             // while the hall itself sits empty. Without it on this line that
             // failure mode is invisible.
-            "ops            tare={} kty_stage={}/{} pal_buf={}/{} in_trucks={} cargo_left={} conv_down={}",
+            "ops            tare={}/{} scrap_pile={}/{} kty_stage={}/{} pal_buf={}/{} in_trucks={} cargo_left={} conv_down={}",
             d.tare_pool,
+            d.tare_store_cap,
+            d.scrap_store,
+            d.scrap_store_cap,
             d.kty_stage,
             d.kty_stage_cap,
             d.pallet_buffer,

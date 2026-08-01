@@ -131,6 +131,10 @@ fn chute_damage_is_scoped_to_the_box_not_each_parcel() {
     let mut world = SimWorld::default();
     let mut params = SimParams::default();
     params.p_kty_dmg_sort = 1.0;
+    // Give the empty-tare yard room to spare. It is bounded now (Q&A [67:25]),
+    // and a full yard sends sound boxes to the baler — real behaviour, but a
+    // second source of scrap that would mask what this test measures.
+    params.cap_tare_store = u32::MAX;
     params.rng_seed = 11;
     params.arr_truck_in = 2.0;
     params.t_unload = 1.0;
@@ -846,3 +850,45 @@ fn every_direction_resolves_to_its_sorter() {
     assert_ne!(a, other, "different islands must have different sorters");
 }
 
+
+/// Empty tare and damaged boxes take floor, and the model has to say how much.
+///
+/// "Постоянно нужно ставить и вынимать эти коробки пустые, не забывать про них
+/// — если динамически посчитаете, они очень быстро могут накопиться... зоны с
+/// выбраковкой... это может привести к большим потерям площади" (Q&A [67:25]).
+/// Both were counters before: the tare pool was capped at an arbitrary multiple
+/// of its starting size and scrap only ever incremented.
+#[test]
+fn tare_and_scrap_are_bounded_by_their_floor_space() {
+    let mut world = SimWorld::default();
+    let params = SimParams::analytics();
+    let tare_cap = params.cap_tare_store;
+    let scrap_cap = params.cap_scrap_store;
+    world.apply(SimCommand::Start { map: demo_map(), params });
+    world.apply(SimCommand::SetSpeed(Speed::Max));
+    world.step_until(3600.0 * 3.0);
+
+    let d = world.ops_diag();
+    assert!(
+        d.tare_pool <= tare_cap,
+        "empty tare {} exceeds the {} boxes the yard holds",
+        d.tare_pool,
+        tare_cap
+    );
+    assert!(
+        d.scrap_store <= scrap_cap,
+        "scrap pile {} exceeds the {} boxes the baling area holds",
+        d.scrap_store,
+        scrap_cap
+    );
+    // The baler has to actually run: a pile that only grows would sit at its cap
+    // and the bound above would pass while meaning nothing.
+    assert!(
+        world.metrics.scrap > 0,
+        "expected damaged boxes over three hours to exercise the baler"
+    );
+    assert!(
+        d.scrap_store < scrap_cap,
+        "scrap pile is pinned at {scrap_cap}: the baler is not clearing it"
+    );
+}
