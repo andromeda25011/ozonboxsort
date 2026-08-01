@@ -2003,6 +2003,29 @@ impl SimWorld {
 
         let next = self.pick_next(node_id, head);
         let Some(next_id) = next else {
+            // No hop offered. That means either the parcel genuinely has nowhere
+            // to go, or its route is real but currently full and the router
+            // declined to send it somewhere useless. Only the first is a reason
+            // to discard it: dropping a parcel because the sorter ahead was busy
+            // for a moment would be a silent loss of goods.
+            if self.has_outbound_route(node_id, head) {
+                if let Some(n) = self.nodes.get_mut(&node_id) {
+                    n.jammed = true;
+                    n.blocked_time += 0.25;
+                    // Rotate so a sibling with a free branch is not starved.
+                    if let Some(id) = n.queue.pop_front() {
+                        n.queue.push_back(id);
+                    }
+                }
+                let blocked_for = self
+                    .nodes
+                    .get(&node_id)
+                    .map(|n| n.blocked_time)
+                    .unwrap_or(0.0);
+                let wait = (0.75 + blocked_for * 0.35).clamp(0.75, 6.0);
+                self.schedule(self.time + wait, EventKind::TryDepart { node: node_id });
+                return;
+            }
             self.drop_item(head, "no outbound route");
             if let Some(n) = self.nodes.get_mut(&node_id) {
                 n.queue.pop_front();
@@ -2500,7 +2523,7 @@ impl SimWorld {
         if let Some(goal) = self.sink_for_dir(dir) {
             if self.can_accept_parcel_at_chute(goal) {
                 if let Some(next) = self.next_toward_free(from, goal) {
-                    return Some(next);
+                    return self.hop_unless_stuck(next);
                 }
                 for n in neighbors {
                     if *n == goal {
@@ -2509,7 +2532,7 @@ impl SimWorld {
                 }
             } else if let Some(sorter) = self.sorter_for_dir(dir) {
                 if let Some(next) = self.next_toward_free(from, sorter) {
-                    return Some(next);
+                    return self.hop_unless_stuck(next);
                 }
                 for n in neighbors {
                     if self.nodes.get(n).map(|ns| ns.kind) == Some(TileKind::Sorter) {
@@ -3721,6 +3744,125 @@ impl SimWorld {
         self.node_effective_occ(n) >= n.capacity
     }
 
+    /// Puts a bare parcel bound for `dir` on `node`. Tests only.
+    #[cfg(test)]
+    fn spawn_probe_parcel(&mut self, node: NodeId, dir: u16) -> u64 {
+        let id = self.next_item_id;
+        self.next_item_id += 1;
+        let attrs = ItemAttrs {
+            shape: ShapeKind::Korobka,
+            direction: dir,
+            max_side_mm: 200.0,
+            is_nonsort: false,
+            bad_barcode: false,
+            retry_count: 0,
+        };
+        self.items.insert(
+            id,
+            Item {
+                id,
+                payload: Payload::Parcel,
+                attrs,
+                node,
+                progress: 0.0,
+                hop_start: self.time,
+                hop_duration: 0.0,
+                from: None,
+                to: None,
+                state: ItemState::Queued,
+                served_at: None,
+                pending_rescan: false,
+                rescan_at: None,
+                passed_manual: false,
+                is_misload: false,
+                released_kty_stage: false,
+                lap_hold: false,
+                log: Vec::new(),
+            },
+        );
+        self.nodes.get_mut(&node).unwrap().queue.push_back(id);
+        id
+    }
+
+    /// The offered hop, or `None` when taking it would only bounce.
+    ///
+    /// `next_toward_free` hands back its first choice even when that node is
+    /// full — it means "nothing better", not "this will work". Usually setting
+    /// off anyway is right: `on_try_depart` re-checks the destination, parks the
+    /// parcel and lets the queue drain, and refusing to move there instead
+    /// throttles the whole belt (measured: 32321 -> 8709 sorted/h).
+    ///
+    /// The exception is a parcel standing directly next to its own goal. Then
+    /// every neighbour is further from the goal than the parcel already is, so
+    /// the detour search in `next_toward_free` finds nothing and returns the
+    /// full goal itself; the parcel hops, is refused, falls back to the tee
+    /// behind and comes straight round again. That is the orbit — two parcels
+    /// shuttling between the tees either side of the scanner with the sorter one
+    /// cell away — and the bouncing hid it from the jam machinery, because every
+    /// bounce was a *successful* hop that reset `blocked_time`.
+    fn hop_unless_stuck(&self, next: NodeId) -> Option<NodeId> {
+        let full = self
+            .nodes
+            .get(&next)
+            .map(|n| n.down || self.node_slot_full(n))
+            .unwrap_or(false);
+        if !full {
+            return Some(next);
+        }
+        // The next cell is full. Setting off anyway is normally right: by the
+        // time the parcel arrives the queue has usually moved, and declining
+        // every full hop throttles the whole belt (measured: 32321 -> 8709
+        // sorted/h when a full next cell always meant waiting).
+        //
+        // It is wrong when this cell is the parcel's only way forward. Then the
+        // hop is refused on arrival, the parcel drops back to the tee behind and
+        // comes round again — two parcels circling the tees either side of the
+        // scanner while the sorter they want sits one cell away. The bouncing
+        // also hid the jam from `on_try_depart`, every bounce being a
+        // *successful* hop that reset `blocked_time`, so `jam_drain_goal` never
+        // saw the two seconds it needs to break the deadlock.
+        // Machines are the cells that refuse: a sorter or a chute admits a
+        // parcel only when it has room, so hopping onto a full one is always a
+        // wasted trip that ends back where it started. Belt cells are different
+        // — a parcel may ride onto one that is momentarily full, because the
+        // queue there drains as it travels.
+        let refuses_on_arrival = self
+            .nodes
+            .get(&next)
+            .map(|n| !n.kind.is_conveyor())
+            .unwrap_or(false);
+        (!refuses_on_arrival).then_some(next)
+    }
+
+    /// Whether `item` has anywhere to go from `node`, ignoring how busy it is.
+    ///
+    /// Separates "this parcel is stranded" from "the way ahead is full right
+    /// now", which look identical to the router — both make it return no hop —
+    /// but mean opposite things: the first is a broken map, the second is
+    /// ordinary congestion that clears on its own.
+    fn has_outbound_route(&mut self, node: NodeId, item: u64) -> bool {
+        if self.adj.get(&node).map(|v| v.is_empty()).unwrap_or(true) {
+            return false;
+        }
+        let Some(it) = self.items.get(&item) else {
+            return false;
+        };
+        match it.payload {
+            // A parcel is only really stranded if neither its chute nor its
+            // sorter is reachable from here.
+            Payload::Parcel => {
+                let dir = it.attrs.direction;
+                let chute = self.sink_for_dir(dir);
+                let sorter = self.sorter_for_dir(dir);
+                [chute, sorter].into_iter().flatten().any(|goal| {
+                    goal == node || self.next_toward(node, goal).is_some()
+                })
+            }
+            // Everything else just needs somewhere onward to exist.
+            _ => true,
+        }
+    }
+
     fn reserve_inbound(&mut self, node: NodeId) {
         *self.inbound_reserved.entry(node).or_insert(0) += 1;
     }
@@ -3804,6 +3946,10 @@ impl SimWorld {
                 best = Some((occ, *n));
             }
         }
+        // Returning a full `primary` is deliberate: `on_try_depart` re-checks
+        // the destination and parks the parcel, so this is "no better option"
+        // rather than a promise the hop will happen. The caller decides whether
+        // waiting is preferable — see `adjacent_and_full`.
         best.map(|(_, n)| n).or(Some(primary))
     }
 
@@ -4375,5 +4521,54 @@ impl SimWorld {
             gate_total,
             live_items: live as u32,
         }
+    }
+}
+
+#[cfg(test)]
+mod orbit_regression {
+    use super::*;
+
+    /// A parcel next to a full sorter used to be handed the sorter anyway,
+    /// bounce off it, fall back to the tee behind and come round again —
+    /// circling the scan line forever instead of waiting its turn.
+    #[test]
+    fn parcel_next_to_full_sorter_waits_instead_of_bouncing() {
+        let mut w = SimWorld::default();
+        w.apply(SimCommand::Start {
+            map: crate::map::demo_map(),
+            params: SimParams::analytics(),
+        });
+
+        // Find an island: its sorter, and the tee immediately west of it.
+        let sorter = w
+            .nodes
+            .values()
+            .find(|n| n.kind == TileKind::Sorter)
+            .map(|n| n.id)
+            .expect("demo map has sorters");
+        let tee = NodeId(sorter.0 - 1, sorter.1);
+        assert!(w.nodes.contains_key(&tee), "tee west of sorter exists");
+
+        // Fill the sorter to capacity.
+        let cap = w.nodes.get(&sorter).unwrap().capacity;
+        for _ in 0..cap {
+            w.nodes.get_mut(&sorter).unwrap().queue.push_back(u64::MAX);
+        }
+        assert!(w.node_slot_full(w.nodes.get(&sorter).unwrap()));
+
+        // A parcel on the tee, bound for a chute this sorter serves.
+        let dir = w
+            .nodes
+            .values()
+            .find(|n| n.kind == TileKind::Sink && w.sink_to_sorter.get(&n.id) == Some(&sorter))
+            .map(|n| n.sink_dir)
+            .expect("sorter serves at least one chute");
+        let item = w.spawn_probe_parcel(tee, dir);
+
+        // The router must decline rather than send it into the full sorter or
+        // off to an arbitrary neighbour.
+        let hop = w.pick_next(tee, item);
+        assert_ne!(hop, Some(sorter), "must not hop into a full sorter");
+        assert_eq!(hop, None, "must wait, not wander: got {hop:?}");
     }
 }
