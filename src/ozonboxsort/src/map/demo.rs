@@ -410,16 +410,32 @@ fn force_place(
     sink_dir: u16,
 ) {
     let pos = CellPos::new(x, y);
-    if let Some(id) = map.node_at(pos) {
-        map.remove(id);
+    // Clear the whole footprint, not just the anchor. An L tile covers 2x2, so
+    // clearing one cell can leave up to three occupied, and `place` then refuses
+    // — silently, because the result was discarded. The belt simply does not
+    // appear and whatever it was meant to feed loses its inbound edge, which is
+    // a hard defect to trace back from "Singul has no inbound connection".
+    let (w, h) = size.footprint();
+    for dy in 0..h {
+        for dx in 0..w {
+            if let Some(id) = map.node_at(pos.offset(dx, dy)) {
+                map.remove(id);
+            }
+        }
     }
-    let _ = map.place(Tile {
-        pos,
-        kind,
-        rot,
-        size,
-        sink_dir,
-    });
+    // A rejection here means the layout is wrong, and every downstream symptom
+    // is a confusing echo of it. Fail where the mistake actually is.
+    assert!(
+        map.place(Tile {
+            pos,
+            kind,
+            rot,
+            size,
+            sink_dir,
+        })
+        .is_ok(),
+        "force_place({x},{y},{kind:?},{size:?}) rejected by the map",
+    );
 }
 
 fn place(map: &mut Map, x: i32, y: i32, kind: TileKind, rot: Rot, size: TileSize, sink_dir: u16) {
