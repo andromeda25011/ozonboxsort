@@ -23,7 +23,14 @@ fn demo_matches_analytics_counts() {
     assert_eq!(chutes, DEMO_CHUTES as usize);
     assert_eq!(gates, DEMO_GATES as usize);
     assert_eq!(ships, 1);
-    assert_eq!(manuals, 1);
+    // A hall of workstations, not one tile: §3б.1 puts ~22 people on the
+    // residual nonsort stream, and they need floor. One cell for all of them
+    // understated the manual area by three orders of magnitude and hid the part
+    // of the process that automation is measured against.
+    assert!(
+        manuals >= 20,
+        "manual sorting should be a block of stations, got {manuals} cell(s)"
+    );
     assert_eq!(docks, 8, "ROAD_TO_100K §4: eight inbound docks");
 }
 

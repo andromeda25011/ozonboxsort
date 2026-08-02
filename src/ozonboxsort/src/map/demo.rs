@@ -55,6 +55,8 @@ const LINE_Y0: i32 = 3;
 /// Parallel trunk lanes (5 northbound + 5 southbound pairs).
 const TRUNK_LANES: i32 = 10;
 const TRUNK_X: i32 = 9;
+/// Exposed for the analytical area scheme, which counts the nonsort route.
+pub const TRUNK_X_PUB: i32 = TRUNK_X;
 
 pub const SCAN_X: i32 = TRUNK_X + TRUNK_LANES + 4;
 const SORT_X: i32 = SCAN_X + 2;
@@ -362,6 +364,50 @@ fn build_chutes_on_mezzanine(map: &mut Map, island: i32, y: i32) {
     force_divert(map, SPINE_X, s.land_y);
 }
 
+/// Workstations in the manual-sort hall, and rows they are laid out in.
+///
+/// §3б.1 puts one worker at 250 parcels/h, and four hundred directions do not
+/// fit one pass — the brief's two-stage 20x20 scheme applies, so the residual
+/// nonsort stream of ~2.5k/h needs about twenty people. `n_manual_workers` is
+/// 22, and each of them takes a table, the roll cages either side of it and
+/// room to walk: six to eight m² apiece [Д].
+pub const MANUAL_COLS: i32 = 6;
+pub const MANUAL_ROWS: i32 = 4;
+
+/// The manual-sort hall: a block of workstations, not a single tile.
+///
+/// It was one cell — 1 m² for twenty-two people, which is not a rounding error
+/// but three orders of magnitude, and it made the hardest-to-automate part of
+/// the facility invisible on the plan. At ~7 m² a head the block is 24 cells,
+/// which is what the floor actually costs and why keeping this stream small
+/// matters.
+fn build_manual_sort_hall(map: &mut Map, y: i32) {
+    // Stations take goods from the north or south and pass them east, so a row
+    // chains along itself and the rows chain into each other.
+    for c in 0..MANUAL_COLS {
+        for r in 0..MANUAL_ROWS {
+            force_place(
+                map,
+                SCAN_X + c,
+                y - r,
+                TileKind::ManualSort,
+                Rot(0),
+                TileSize::M,
+                0,
+            );
+        }
+    }
+    // Feed column on the west face, carrying the nonsort stream up past every
+    // row, and a collector on the east face taking finished goods back down.
+    // Only the front row touches the belt that arrives, so without these the
+    // rows behind it have neither an inlet nor an outlet — validation says so,
+    // and it would be right.
+    for r in 0..MANUAL_ROWS {
+        force_divert(map, SCAN_X - 1, y - r);
+        force_divert(map, SCAN_X + MANUAL_COLS, y - r);
+    }
+}
+
 fn build_recirc_loop(map: &mut Map, y: i32) {
     let ly = y - 1;
     // East of scanner: divert (main E + loop S).
@@ -483,8 +529,8 @@ fn build_nonsort_to_ship(map: &mut Map, manual_y: i32, ship_y: i32) {
     for x in (TRUNK_X + 1)..SCAN_X {
         ensure_conv(map, x, manual_y, Rot(0));
     }
-    place(map, SCAN_X, manual_y, TileKind::ManualSort, Rot(0), TileSize::M, 0);
-    for x in (SCAN_X + 1)..SPINE_X {
+    build_manual_sort_hall(map, manual_y);
+    for x in (SCAN_X + MANUAL_COLS)..SPINE_X {
         ensure_conv(map, x, manual_y, Rot(0));
     }
     // Rollcage staging: east of ManualSort on its own cell, then south to ship.

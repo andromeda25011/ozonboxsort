@@ -166,6 +166,12 @@ fn setup_ui(commands: &mut Commands, assets: &GameAssets, lang: Lang) {
                 Node {
                     width: Val::Percent(100.0),
                     flex_grow: 1.0,
+                    // A flex item's floor is its content unless told otherwise,
+                    // so this box grew past the panel and the last brush hung
+                    // outside it — visible, unclickable, and there however much
+                    // room the window had. Zero lets it be smaller than what it
+                    // holds, which is what makes the scrolling actually engage.
+                    min_height: Val::Px(0.0),
                     flex_direction: FlexDirection::Column,
                     row_gap: Val::Px(4.0),
                     overflow: Overflow::scroll_y(),
@@ -204,6 +210,7 @@ fn setup_ui(commands: &mut Commands, assets: &GameAssets, lang: Lang) {
                     align_items: AlignItems::Center,
                     border: UiRect::all(Val::Px(1.0)),
                     margin: UiRect::right(Val::Px(6.0)),
+                    flex_shrink: 0.0,
                     ..default()
                 },
                 BackgroundColor(th::BG_PANEL_SOFT),
@@ -227,6 +234,7 @@ fn setup_ui(commands: &mut Commands, assets: &GameAssets, lang: Lang) {
                     align_items: AlignItems::Center,
                     border: UiRect::all(Val::Px(1.0)),
                     margin: UiRect::right(Val::Px(6.0)),
+                    flex_shrink: 0.0,
                     ..default()
                 },
                 BackgroundColor(th::BG_PANEL_SOFT),
@@ -288,6 +296,9 @@ fn setup_ui(commands: &mut Commands, assets: &GameAssets, lang: Lang) {
                     padding: UiRect::axes(Val::Px(4.0), Val::Px(2.0)),
                     border: UiRect::all(Val::Px(1.0)),
                     margin: UiRect::horizontal(Val::Px(4.0)),
+                    // Like the buttons: shrink to nothing and the speed controls
+                    // are on screen but unclickable.
+                    flex_shrink: 0.0,
                     ..default()
                 },
                 BackgroundColor(th::BG_PANEL_SOFT),
@@ -503,6 +514,9 @@ fn spawn_tool_btn(
             border: UiRect::all(Val::Px(1.0)),
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
+            // Twenty-odd brushes in a column: without this they compress
+            // together until the labels are unreadable rather than scrolling.
+            flex_shrink: 0.0,
             ..default()
         },
         BackgroundColor(bg),

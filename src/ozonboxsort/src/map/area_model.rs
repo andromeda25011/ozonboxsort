@@ -165,9 +165,21 @@ impl AreaScheme {
             + 2
             + (2 * (g - 1) + 1) // gate feed column
             + g * 4 // gate approach belts: L cells (§4.1), 4 m² each
-            // nonsort row: east across band remainder + island corridor + after ManualSort.
-            // Gained a column with the L-driven eastward shift of SPINE_X (§4.1).
-            + (14 + (k - 1));
+            // Nonsort route to the manual hall and out of it, spelled out rather
+            // than carried as a fitted constant: the run east from the trunk to
+            // the hall's feed column, the feed and collector columns serving its
+            // rows, and the run from the collector on to the spine.
+            + {
+                let scan_x = crate::map::demo::SCAN_X;
+                let cols = crate::map::demo::MANUAL_COLS;
+                let rows = crate::map::demo::MANUAL_ROWS;
+                // Stops one short of the hall: `SCAN_X - 1` is the feed column,
+                // counted below with the other one rather than as belt.
+                let approach = (scan_x - 1) - (crate::map::demo::TRUNK_X_PUB + 1);
+                let columns = 2 * rows;
+                let exit = self.spine_x - (scan_x + cols) - 1;
+                approach + columns + exit
+            };
 
         // §3 equipment per zone.
         let zones = [
@@ -179,7 +191,13 @@ impl AreaScheme {
             (Zone::Palletizing, ns),
             (Zone::ShipBuffer, 4),
             (Zone::Dispatch, 4 * g),
-            (Zone::Nonsort, 1),
+            // Manual sorting is a hall of workstations (§3б.1): ~22 people at
+            // 6-8 m² each, laid out as a grid rather than the single cell this
+            // used to assume.
+            (
+                Zone::Nonsort,
+                crate::map::demo::MANUAL_COLS * crate::map::demo::MANUAL_ROWS,
+            ),
             (Zone::Transport, transport),
             (Zone::Structure, 2 * (w + h) - 4),
         ];
