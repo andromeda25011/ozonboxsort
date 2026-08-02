@@ -1,5 +1,5 @@
 # Builds the browser (WASM) bundle into web\dist. Windows counterpart of
-# build.sh — same steps, same output, run as:
+# build.sh: same steps, same output, run as:
 #
 #   powershell -ExecutionPolicy Bypass -File web\build.ps1
 #
@@ -7,8 +7,12 @@
 # the Windows path it is handed ("C:\...\build.sh" arrives as "C:Usersbuild.sh"),
 # and because cargo and wasm-bindgen are native Windows executables anyway.
 #
+# Kept to plain ASCII on purpose: Windows PowerShell 5.1 reads a .ps1 without a
+# BOM in the system codepage, so a stray em-dash arrives as mojibake and the
+# parser dies on the quote it lands in.
+#
 # Output: web\dist\{index.html, ozonboxsort.js, ozonboxsort_bg.wasm, assets\}
-# Serve it over HTTP — opening index.html via file:// fails the module fetch.
+# Serve it over HTTP. Opening index.html via file:// fails the module fetch.
 
 [CmdletBinding()]
 param(
@@ -33,7 +37,7 @@ function Fail($message, $hint) {
 }
 
 # wasm-bindgen-cli must match the wasm-bindgen crate version in Cargo.lock, or
-# the generated glue and the wasm disagree about the ABI — which fails in the
+# the generated glue and the wasm disagree about the ABI, which fails in the
 # browser, long after the build looked fine.
 $lock = Get-Content (Join-Path $root 'Cargo.lock')
 $want = $null
@@ -80,7 +84,7 @@ $wasmIn = Join-Path $root "target\wasm32-unknown-unknown\$targetDir\ozonboxsort.
 wasm-bindgen --target web --no-typescript --out-dir $dist --out-name ozonboxsort $wasmIn
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-# wasm-opt halves the binary — 52 MB to 26 MB on this project — and the browser
+# wasm-opt halves the binary (52 MB to 26 MB on this project) and the browser
 # fetches every byte of it. Optional so the build still works without it, but
 # say what it costs rather than shipping twice the download in silence.
 $wasmOut = Join-Path $dist 'ozonboxsort_bg.wasm'
@@ -90,7 +94,7 @@ if (Get-Command wasm-opt -ErrorAction SilentlyContinue) {
     wasm-opt -Os --strip-debug --strip-producers $wasmOut -o $opt
     if ($LASTEXITCODE -eq 0) { Move-Item -Force $opt $wasmOut }
 } else {
-    Write-Host '==> wasm-opt not found — bundle will be about twice the size' -ForegroundColor Yellow
+    Write-Host '==> wasm-opt not found: bundle will be about twice the size' -ForegroundColor Yellow
     Write-Host '    cargo install wasm-opt --version 0.116.1' -ForegroundColor Yellow
 }
 
@@ -102,7 +106,7 @@ Copy-Item -Recurse (Join-Path $root 'src\assets') (Join-Path $dist 'assets')
 $sizeMb = [math]::Round((Get-Item $wasmOut).Length / 1MB, 1)
 Write-Host ''
 Write-Host "Bundle ready: $dist"
-Write-Host "  wasm $sizeMb MB on disk (serve it with gzip/brotli on — about a third over the wire)."
+Write-Host "  wasm $sizeMb MB on disk; serve it with gzip/brotli on, about a third over the wire."
 Write-Host "Serve it, e.g.:  python -m http.server -d `"$dist`" 8080"
 Write-Host ''
 Write-Host "Note: python's http.server does NOT gzip. For a realistic first-load time"
