@@ -1812,9 +1812,9 @@
             pos: (
                 x: 36,
                 y: 3,
-                level: 2,
+                level: 0,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -1823,9 +1823,9 @@
             pos: (
                 x: 36,
                 y: 3,
-                level: 0,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -1955,7 +1955,7 @@
             pos: (
                 x: 48,
                 y: 3,
-                level: 2,
+                level: 1,
             ),
             kind: Lift,
             rot: (0),
@@ -1966,7 +1966,7 @@
             pos: (
                 x: 48,
                 y: 3,
-                level: 1,
+                level: 2,
             ),
             kind: Lift,
             rot: (0),
@@ -3803,17 +3803,6 @@
             pos: (
                 x: 28,
                 y: 6,
-                level: 0,
-            ),
-            kind: Lift,
-            rot: (0),
-            size: M,
-            sink_dir: 0,
-        ),
-        (
-            pos: (
-                x: 28,
-                y: 6,
                 level: 2,
             ),
             kind: Lift,
@@ -3826,6 +3815,17 @@
                 x: 28,
                 y: 6,
                 level: 1,
+            ),
+            kind: Lift,
+            rot: (0),
+            size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 28,
+                y: 6,
+                level: 0,
             ),
             kind: Lift,
             rot: (0),
@@ -3891,9 +3891,9 @@
             pos: (
                 x: 34,
                 y: 6,
-                level: 2,
+                level: 0,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -3902,9 +3902,9 @@
             pos: (
                 x: 34,
                 y: 6,
-                level: 0,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -3924,9 +3924,9 @@
             pos: (
                 x: 36,
                 y: 6,
-                level: 0,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -3935,9 +3935,9 @@
             pos: (
                 x: 36,
                 y: 6,
-                level: 2,
+                level: 0,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -4067,9 +4067,9 @@
             pos: (
                 x: 48,
                 y: 6,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -4078,9 +4078,9 @@
             pos: (
                 x: 48,
                 y: 6,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -4133,9 +4133,9 @@
             pos: (
                 x: 52,
                 y: 6,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -4144,9 +4144,9 @@
             pos: (
                 x: 52,
                 y: 6,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -5959,9 +5959,9 @@
             pos: (
                 x: 34,
                 y: 9,
-                level: 2,
+                level: 0,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -5970,9 +5970,9 @@
             pos: (
                 x: 34,
                 y: 9,
-                level: 0,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -5992,9 +5992,9 @@
             pos: (
                 x: 36,
                 y: 9,
-                level: 2,
+                level: 0,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -6003,9 +6003,9 @@
             pos: (
                 x: 36,
                 y: 9,
-                level: 0,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -6135,17 +6135,6 @@
             pos: (
                 x: 48,
                 y: 9,
-                level: 2,
-            ),
-            kind: ConveyorStraight,
-            rot: (0),
-            size: M,
-            sink_dir: 0,
-        ),
-        (
-            pos: (
-                x: 48,
-                y: 9,
                 level: 1,
             ),
             kind: ConveyorTee,
@@ -6155,7 +6144,7 @@
         ),
         (
             pos: (
-                x: 49,
+                x: 48,
                 y: 9,
                 level: 2,
             ),
@@ -6177,13 +6166,13 @@
         ),
         (
             pos: (
-                x: 50,
+                x: 49,
                 y: 9,
-                level: 1,
+                level: 2,
             ),
             kind: ConveyorStraight,
             rot: (0),
-            size: L,
+            size: M,
             sink_dir: 0,
         ),
         (
@@ -6195,6 +6184,17 @@
             kind: ConveyorStraight,
             rot: (0),
             size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 50,
+                y: 9,
+                level: 1,
+            ),
+            kind: ConveyorStraight,
+            rot: (0),
+            size: L,
             sink_dir: 0,
         ),
         (
@@ -6245,9 +6245,9 @@
             pos: (
                 x: 54,
                 y: 9,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -6256,20 +6256,9 @@
             pos: (
                 x: 54,
                 y: 9,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
-            rot: (0),
-            size: M,
-            sink_dir: 0,
-        ),
-        (
-            pos: (
-                x: 55,
-                y: 9,
-                level: 2,
-            ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -6287,7 +6276,7 @@
         ),
         (
             pos: (
-                x: 56,
+                x: 55,
                 y: 9,
                 level: 2,
             ),
@@ -6305,6 +6294,17 @@
             kind: ConveyorStraight,
             rot: (0),
             size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 56,
+                y: 9,
+                level: 2,
+            ),
+            kind: ConveyorStraight,
+            rot: (0),
+            size: M,
             sink_dir: 0,
         ),
         (
@@ -6355,7 +6355,7 @@
             pos: (
                 x: 60,
                 y: 9,
-                level: 2,
+                level: 1,
             ),
             kind: Lift,
             rot: (0),
@@ -6366,7 +6366,7 @@
             pos: (
                 x: 60,
                 y: 9,
-                level: 1,
+                level: 2,
             ),
             kind: Lift,
             rot: (0),
@@ -8115,17 +8115,6 @@
             pos: (
                 x: 28,
                 y: 12,
-                level: 1,
-            ),
-            kind: Lift,
-            rot: (0),
-            size: M,
-            sink_dir: 0,
-        ),
-        (
-            pos: (
-                x: 28,
-                y: 12,
                 level: 2,
             ),
             kind: Lift,
@@ -8138,6 +8127,17 @@
                 x: 28,
                 y: 12,
                 level: 0,
+            ),
+            kind: Lift,
+            rot: (0),
+            size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 28,
+                y: 12,
+                level: 1,
             ),
             kind: Lift,
             rot: (0),
@@ -8203,9 +8203,9 @@
             pos: (
                 x: 34,
                 y: 12,
-                level: 0,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -8214,9 +8214,9 @@
             pos: (
                 x: 34,
                 y: 12,
-                level: 2,
+                level: 0,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -8445,9 +8445,9 @@
             pos: (
                 x: 52,
                 y: 12,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -8456,9 +8456,9 @@
             pos: (
                 x: 52,
                 y: 12,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -8478,9 +8478,9 @@
             pos: (
                 x: 54,
                 y: 12,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -8489,9 +8489,9 @@
             pos: (
                 x: 54,
                 y: 12,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -10524,17 +10524,6 @@
             pos: (
                 x: 49,
                 y: 15,
-                level: 2,
-            ),
-            kind: ConveyorStraight,
-            rot: (0),
-            size: M,
-            sink_dir: 0,
-        ),
-        (
-            pos: (
-                x: 49,
-                y: 15,
                 level: 1,
             ),
             kind: Sink,
@@ -10544,7 +10533,7 @@
         ),
         (
             pos: (
-                x: 50,
+                x: 49,
                 y: 15,
                 level: 2,
             ),
@@ -10566,7 +10555,29 @@
         ),
         (
             pos: (
+                x: 50,
+                y: 15,
+                level: 2,
+            ),
+            kind: ConveyorStraight,
+            rot: (0),
+            size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
                 x: 51,
+                y: 15,
+                level: 2,
+            ),
+            kind: ConveyorStraight,
+            rot: (0),
+            size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 52,
                 y: 15,
                 level: 2,
             ),
@@ -10582,17 +10593,6 @@
                 level: 1,
             ),
             kind: ConveyorTee,
-            rot: (0),
-            size: M,
-            sink_dir: 0,
-        ),
-        (
-            pos: (
-                x: 52,
-                y: 15,
-                level: 2,
-            ),
-            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -10634,23 +10634,23 @@
             pos: (
                 x: 55,
                 y: 15,
-                level: 1,
-            ),
-            kind: Sink,
-            rot: (0),
-            size: M,
-            sink_dir: 121,
-        ),
-        (
-            pos: (
-                x: 55,
-                y: 15,
                 level: 2,
             ),
             kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 55,
+                y: 15,
+                level: 1,
+            ),
+            kind: Sink,
+            rot: (0),
+            size: M,
+            sink_dir: 121,
         ),
         (
             pos: (
@@ -10722,9 +10722,9 @@
             pos: (
                 x: 60,
                 y: 15,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -10733,9 +10733,9 @@
             pos: (
                 x: 60,
                 y: 15,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -10799,9 +10799,9 @@
             pos: (
                 x: 64,
                 y: 15,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -10810,9 +10810,9 @@
             pos: (
                 x: 64,
                 y: 15,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -10876,22 +10876,22 @@
             pos: (
                 x: 68,
                 y: 15,
-                level: 2,
+                level: 1,
             ),
             kind: ConveyorStraight,
             rot: (0),
-            size: M,
+            size: L,
             sink_dir: 0,
         ),
         (
             pos: (
                 x: 68,
                 y: 15,
-                level: 1,
+                level: 2,
             ),
             kind: ConveyorStraight,
             rot: (0),
-            size: L,
+            size: M,
             sink_dir: 0,
         ),
         (
@@ -10942,7 +10942,7 @@
             pos: (
                 x: 72,
                 y: 15,
-                level: 1,
+                level: 2,
             ),
             kind: Lift,
             rot: (0),
@@ -10953,7 +10953,7 @@
             pos: (
                 x: 72,
                 y: 15,
-                level: 2,
+                level: 1,
             ),
             kind: Lift,
             rot: (0),
@@ -12614,7 +12614,7 @@
             pos: (
                 x: 28,
                 y: 18,
-                level: 2,
+                level: 1,
             ),
             kind: Lift,
             rot: (0),
@@ -12625,7 +12625,7 @@
             pos: (
                 x: 28,
                 y: 18,
-                level: 1,
+                level: 2,
             ),
             kind: Lift,
             rot: (0),
@@ -12735,9 +12735,9 @@
             pos: (
                 x: 36,
                 y: 18,
-                level: 2,
+                level: 0,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -12746,9 +12746,9 @@
             pos: (
                 x: 36,
                 y: 18,
-                level: 0,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -12944,9 +12944,9 @@
             pos: (
                 x: 52,
                 y: 18,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -12955,9 +12955,9 @@
             pos: (
                 x: 52,
                 y: 18,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -12999,23 +12999,23 @@
             pos: (
                 x: 55,
                 y: 18,
-                level: 1,
-            ),
-            kind: Sink,
-            rot: (0),
-            size: M,
-            sink_dir: 151,
-        ),
-        (
-            pos: (
-                x: 55,
-                y: 18,
                 level: 2,
             ),
             kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 55,
+                y: 18,
+                level: 1,
+            ),
+            kind: Sink,
+            rot: (0),
+            size: M,
+            sink_dir: 151,
         ),
         (
             pos: (
@@ -13043,9 +13043,9 @@
             pos: (
                 x: 58,
                 y: 18,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -13054,9 +13054,9 @@
             pos: (
                 x: 58,
                 y: 18,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -13076,6 +13076,17 @@
             pos: (
                 x: 60,
                 y: 18,
+                level: 2,
+            ),
+            kind: ConveyorStraight,
+            rot: (0),
+            size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 60,
+                y: 18,
                 level: 1,
             ),
             kind: ConveyorTee,
@@ -13085,7 +13096,7 @@
         ),
         (
             pos: (
-                x: 60,
+                x: 61,
                 y: 18,
                 level: 2,
             ),
@@ -13104,17 +13115,6 @@
             rot: (0),
             size: M,
             sink_dir: 152,
-        ),
-        (
-            pos: (
-                x: 61,
-                y: 18,
-                level: 2,
-            ),
-            kind: ConveyorStraight,
-            rot: (0),
-            size: M,
-            sink_dir: 0,
         ),
         (
             pos: (
@@ -13175,9 +13175,9 @@
             pos: (
                 x: 66,
                 y: 18,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -13186,20 +13186,9 @@
             pos: (
                 x: 66,
                 y: 18,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
-            rot: (0),
-            size: M,
-            sink_dir: 0,
-        ),
-        (
-            pos: (
-                x: 67,
-                y: 18,
-                level: 2,
-            ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -13214,6 +13203,17 @@
             rot: (0),
             size: M,
             sink_dir: 153,
+        ),
+        (
+            pos: (
+                x: 67,
+                y: 18,
+                level: 2,
+            ),
+            kind: ConveyorStraight,
+            rot: (0),
+            size: M,
+            sink_dir: 0,
         ),
         (
             pos: (
@@ -13274,9 +13274,9 @@
             pos: (
                 x: 72,
                 y: 18,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -13285,9 +13285,9 @@
             pos: (
                 x: 72,
                 y: 18,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -13373,7 +13373,7 @@
             pos: (
                 x: 78,
                 y: 18,
-                level: 2,
+                level: 1,
             ),
             kind: Lift,
             rot: (0),
@@ -13384,7 +13384,7 @@
             pos: (
                 x: 78,
                 y: 18,
-                level: 1,
+                level: 2,
             ),
             kind: Lift,
             rot: (0),
@@ -15034,9 +15034,9 @@
             pos: (
                 x: 34,
                 y: 21,
-                level: 0,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -15045,9 +15045,9 @@
             pos: (
                 x: 34,
                 y: 21,
-                level: 2,
+                level: 0,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -15210,9 +15210,9 @@
             pos: (
                 x: 48,
                 y: 21,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -15221,9 +15221,9 @@
             pos: (
                 x: 48,
                 y: 21,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -15287,9 +15287,9 @@
             pos: (
                 x: 52,
                 y: 21,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -15298,9 +15298,9 @@
             pos: (
                 x: 52,
                 y: 21,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -15397,9 +15397,9 @@
             pos: (
                 x: 58,
                 y: 21,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -15408,9 +15408,9 @@
             pos: (
                 x: 58,
                 y: 21,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -15430,6 +15430,17 @@
             pos: (
                 x: 60,
                 y: 21,
+                level: 2,
+            ),
+            kind: ConveyorStraight,
+            rot: (0),
+            size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 60,
+                y: 21,
                 level: 1,
             ),
             kind: ConveyorTee,
@@ -15439,7 +15450,7 @@
         ),
         (
             pos: (
-                x: 60,
+                x: 61,
                 y: 21,
                 level: 2,
             ),
@@ -15461,28 +15472,6 @@
         ),
         (
             pos: (
-                x: 61,
-                y: 21,
-                level: 2,
-            ),
-            kind: ConveyorStraight,
-            rot: (0),
-            size: M,
-            sink_dir: 0,
-        ),
-        (
-            pos: (
-                x: 62,
-                y: 21,
-                level: 2,
-            ),
-            kind: ConveyorStraight,
-            rot: (0),
-            size: M,
-            sink_dir: 0,
-        ),
-        (
-            pos: (
                 x: 62,
                 y: 21,
                 level: 1,
@@ -15490,6 +15479,17 @@
             kind: ConveyorStraight,
             rot: (0),
             size: L,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 62,
+                y: 21,
+                level: 2,
+            ),
+            kind: ConveyorStraight,
+            rot: (0),
+            size: M,
             sink_dir: 0,
         ),
         (
@@ -15562,17 +15562,6 @@
             pos: (
                 x: 67,
                 y: 21,
-                level: 2,
-            ),
-            kind: ConveyorStraight,
-            rot: (0),
-            size: M,
-            sink_dir: 0,
-        ),
-        (
-            pos: (
-                x: 67,
-                y: 21,
                 level: 1,
             ),
             kind: Sink,
@@ -15582,7 +15571,7 @@
         ),
         (
             pos: (
-                x: 68,
+                x: 67,
                 y: 21,
                 level: 2,
             ),
@@ -15604,7 +15593,7 @@
         ),
         (
             pos: (
-                x: 69,
+                x: 68,
                 y: 21,
                 level: 2,
             ),
@@ -15615,7 +15604,7 @@
         ),
         (
             pos: (
-                x: 70,
+                x: 69,
                 y: 21,
                 level: 2,
             ),
@@ -15631,6 +15620,17 @@
                 level: 1,
             ),
             kind: ConveyorTee,
+            rot: (0),
+            size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 70,
+                y: 21,
+                level: 2,
+            ),
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -15672,23 +15672,23 @@
             pos: (
                 x: 73,
                 y: 21,
-                level: 2,
-            ),
-            kind: ConveyorStraight,
-            rot: (0),
-            size: M,
-            sink_dir: 0,
-        ),
-        (
-            pos: (
-                x: 73,
-                y: 21,
                 level: 1,
             ),
             kind: Sink,
             rot: (0),
             size: M,
             sink_dir: 184,
+        ),
+        (
+            pos: (
+                x: 73,
+                y: 21,
+                level: 2,
+            ),
+            kind: ConveyorStraight,
+            rot: (0),
+            size: M,
+            sink_dir: 0,
         ),
         (
             pos: (
@@ -15870,7 +15870,7 @@
             pos: (
                 x: 84,
                 y: 21,
-                level: 1,
+                level: 2,
             ),
             kind: Lift,
             rot: (0),
@@ -15881,7 +15881,7 @@
             pos: (
                 x: 84,
                 y: 21,
-                level: 2,
+                level: 1,
             ),
             kind: Lift,
             rot: (0),
@@ -17454,17 +17454,6 @@
             pos: (
                 x: 28,
                 y: 24,
-                level: 0,
-            ),
-            kind: Lift,
-            rot: (0),
-            size: M,
-            sink_dir: 0,
-        ),
-        (
-            pos: (
-                x: 28,
-                y: 24,
                 level: 2,
             ),
             kind: Lift,
@@ -17477,6 +17466,17 @@
                 x: 28,
                 y: 24,
                 level: 1,
+            ),
+            kind: Lift,
+            rot: (0),
+            size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 28,
+                y: 24,
+                level: 0,
             ),
             kind: Lift,
             rot: (0),
@@ -17542,9 +17542,9 @@
             pos: (
                 x: 34,
                 y: 24,
-                level: 0,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -17553,9 +17553,9 @@
             pos: (
                 x: 34,
                 y: 24,
-                level: 2,
+                level: 0,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -17718,6 +17718,17 @@
             pos: (
                 x: 48,
                 y: 24,
+                level: 2,
+            ),
+            kind: ConveyorStraight,
+            rot: (0),
+            size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 48,
+                y: 24,
                 level: 1,
             ),
             kind: ConveyorTee,
@@ -17727,7 +17738,7 @@
         ),
         (
             pos: (
-                x: 48,
+                x: 49,
                 y: 24,
                 level: 2,
             ),
@@ -17746,17 +17757,6 @@
             rot: (0),
             size: M,
             sink_dir: 210,
-        ),
-        (
-            pos: (
-                x: 49,
-                y: 24,
-                level: 2,
-            ),
-            kind: ConveyorStraight,
-            rot: (0),
-            size: M,
-            sink_dir: 0,
         ),
         (
             pos: (
@@ -17784,9 +17784,9 @@
             pos: (
                 x: 52,
                 y: 24,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -17795,9 +17795,9 @@
             pos: (
                 x: 52,
                 y: 24,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -17883,9 +17883,9 @@
             pos: (
                 x: 58,
                 y: 24,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -17894,9 +17894,9 @@
             pos: (
                 x: 58,
                 y: 24,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -17938,23 +17938,23 @@
             pos: (
                 x: 61,
                 y: 24,
-                level: 2,
-            ),
-            kind: ConveyorStraight,
-            rot: (0),
-            size: M,
-            sink_dir: 0,
-        ),
-        (
-            pos: (
-                x: 61,
-                y: 24,
                 level: 1,
             ),
             kind: Sink,
             rot: (0),
             size: M,
             sink_dir: 212,
+        ),
+        (
+            pos: (
+                x: 61,
+                y: 24,
+                level: 2,
+            ),
+            kind: ConveyorStraight,
+            rot: (0),
+            size: M,
+            sink_dir: 0,
         ),
         (
             pos: (
@@ -18180,9 +18180,9 @@
             pos: (
                 x: 76,
                 y: 24,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -18191,9 +18191,9 @@
             pos: (
                 x: 76,
                 y: 24,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -18213,6 +18213,17 @@
             pos: (
                 x: 78,
                 y: 24,
+                level: 2,
+            ),
+            kind: ConveyorStraight,
+            rot: (0),
+            size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 78,
+                y: 24,
                 level: 1,
             ),
             kind: ConveyorTee,
@@ -18222,7 +18233,7 @@
         ),
         (
             pos: (
-                x: 78,
+                x: 79,
                 y: 24,
                 level: 2,
             ),
@@ -18241,17 +18252,6 @@
             rot: (0),
             size: M,
             sink_dir: 215,
-        ),
-        (
-            pos: (
-                x: 79,
-                y: 24,
-                level: 2,
-            ),
-            kind: ConveyorStraight,
-            rot: (0),
-            size: M,
-            sink_dir: 0,
         ),
         (
             pos: (
@@ -18279,9 +18279,9 @@
             pos: (
                 x: 82,
                 y: 24,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -18290,9 +18290,9 @@
             pos: (
                 x: 82,
                 y: 24,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -18312,9 +18312,9 @@
             pos: (
                 x: 84,
                 y: 24,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -18323,20 +18323,9 @@
             pos: (
                 x: 84,
                 y: 24,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
-            rot: (0),
-            size: M,
-            sink_dir: 0,
-        ),
-        (
-            pos: (
-                x: 85,
-                y: 24,
-                level: 2,
-            ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -18351,6 +18340,17 @@
             rot: (0),
             size: M,
             sink_dir: 216,
+        ),
+        (
+            pos: (
+                x: 85,
+                y: 24,
+                level: 2,
+            ),
+            kind: ConveyorStraight,
+            rot: (0),
+            size: M,
+            sink_dir: 0,
         ),
         (
             pos: (
@@ -18411,7 +18411,7 @@
             pos: (
                 x: 90,
                 y: 24,
-                level: 2,
+                level: 1,
             ),
             kind: Lift,
             rot: (0),
@@ -18422,7 +18422,7 @@
             pos: (
                 x: 90,
                 y: 24,
-                level: 1,
+                level: 2,
             ),
             kind: Lift,
             rot: (0),
@@ -19841,7 +19841,7 @@
             pos: (
                 x: 28,
                 y: 27,
-                level: 1,
+                level: 2,
             ),
             kind: Lift,
             rot: (0),
@@ -19852,7 +19852,7 @@
             pos: (
                 x: 28,
                 y: 27,
-                level: 2,
+                level: 1,
             ),
             kind: Lift,
             rot: (0),
@@ -19929,9 +19929,9 @@
             pos: (
                 x: 34,
                 y: 27,
-                level: 0,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -19940,9 +19940,9 @@
             pos: (
                 x: 34,
                 y: 27,
-                level: 2,
+                level: 0,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -19962,9 +19962,9 @@
             pos: (
                 x: 36,
                 y: 27,
-                level: 2,
+                level: 0,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -19973,9 +19973,9 @@
             pos: (
                 x: 36,
                 y: 27,
-                level: 0,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -20182,9 +20182,9 @@
             pos: (
                 x: 52,
                 y: 27,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -20193,9 +20193,9 @@
             pos: (
                 x: 52,
                 y: 27,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -20237,23 +20237,23 @@
             pos: (
                 x: 55,
                 y: 27,
-                level: 1,
-            ),
-            kind: Sink,
-            rot: (0),
-            size: M,
-            sink_dir: 241,
-        ),
-        (
-            pos: (
-                x: 55,
-                y: 27,
                 level: 2,
             ),
             kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 55,
+                y: 27,
+                level: 1,
+            ),
+            kind: Sink,
+            rot: (0),
+            size: M,
+            sink_dir: 241,
         ),
         (
             pos: (
@@ -20292,9 +20292,9 @@
             pos: (
                 x: 58,
                 y: 27,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -20303,9 +20303,9 @@
             pos: (
                 x: 58,
                 y: 27,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -20402,9 +20402,9 @@
             pos: (
                 x: 64,
                 y: 27,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -20413,9 +20413,9 @@
             pos: (
                 x: 64,
                 y: 27,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -20435,9 +20435,9 @@
             pos: (
                 x: 66,
                 y: 27,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -20446,9 +20446,9 @@
             pos: (
                 x: 66,
                 y: 27,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -20512,9 +20512,9 @@
             pos: (
                 x: 70,
                 y: 27,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -20523,9 +20523,9 @@
             pos: (
                 x: 70,
                 y: 27,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -20622,9 +20622,9 @@
             pos: (
                 x: 76,
                 y: 27,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -20633,9 +20633,9 @@
             pos: (
                 x: 76,
                 y: 27,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -20765,6 +20765,17 @@
             pos: (
                 x: 84,
                 y: 27,
+                level: 1,
+            ),
+            kind: ConveyorTee,
+            rot: (0),
+            size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 84,
+                y: 27,
                 level: 2,
             ),
             kind: ConveyorStraight,
@@ -20774,11 +20785,11 @@
         ),
         (
             pos: (
-                x: 84,
+                x: 85,
                 y: 27,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -20796,7 +20807,7 @@
         ),
         (
             pos: (
-                x: 85,
+                x: 86,
                 y: 27,
                 level: 2,
             ),
@@ -20818,7 +20829,7 @@
         ),
         (
             pos: (
-                x: 86,
+                x: 87,
                 y: 27,
                 level: 2,
             ),
@@ -20829,7 +20840,7 @@
         ),
         (
             pos: (
-                x: 87,
+                x: 88,
                 y: 27,
                 level: 2,
             ),
@@ -20845,17 +20856,6 @@
                 level: 1,
             ),
             kind: ConveyorTee,
-            rot: (0),
-            size: M,
-            sink_dir: 0,
-        ),
-        (
-            pos: (
-                x: 88,
-                y: 27,
-                level: 2,
-            ),
-            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -20875,9 +20875,9 @@
             pos: (
                 x: 90,
                 y: 27,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -20886,9 +20886,9 @@
             pos: (
                 x: 90,
                 y: 27,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -20952,9 +20952,9 @@
             pos: (
                 x: 94,
                 y: 27,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -20963,9 +20963,9 @@
             pos: (
                 x: 94,
                 y: 27,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -20985,7 +20985,7 @@
             pos: (
                 x: 96,
                 y: 27,
-                level: 1,
+                level: 2,
             ),
             kind: Lift,
             rot: (0),
@@ -20996,7 +20996,7 @@
             pos: (
                 x: 96,
                 y: 27,
-                level: 2,
+                level: 1,
             ),
             kind: Lift,
             rot: (0),
@@ -22481,7 +22481,7 @@
             pos: (
                 x: 28,
                 y: 30,
-                level: 2,
+                level: 0,
             ),
             kind: Lift,
             rot: (0),
@@ -22503,7 +22503,7 @@
             pos: (
                 x: 28,
                 y: 30,
-                level: 0,
+                level: 2,
             ),
             kind: Lift,
             rot: (0),
@@ -22569,9 +22569,9 @@
             pos: (
                 x: 34,
                 y: 30,
-                level: 2,
+                level: 0,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -22580,9 +22580,9 @@
             pos: (
                 x: 34,
                 y: 30,
-                level: 0,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -22602,9 +22602,9 @@
             pos: (
                 x: 36,
                 y: 30,
-                level: 2,
+                level: 0,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -22613,9 +22613,9 @@
             pos: (
                 x: 36,
                 y: 30,
-                level: 0,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -22844,6 +22844,17 @@
             pos: (
                 x: 54,
                 y: 30,
+                level: 2,
+            ),
+            kind: ConveyorStraight,
+            rot: (0),
+            size: M,
+            sink_dir: 0,
+        ),
+        (
+            pos: (
+                x: 54,
+                y: 30,
                 level: 1,
             ),
             kind: ConveyorTee,
@@ -22853,7 +22864,7 @@
         ),
         (
             pos: (
-                x: 54,
+                x: 55,
                 y: 30,
                 level: 2,
             ),
@@ -22872,17 +22883,6 @@
             rot: (0),
             size: M,
             sink_dir: 271,
-        ),
-        (
-            pos: (
-                x: 55,
-                y: 30,
-                level: 2,
-            ),
-            kind: ConveyorStraight,
-            rot: (0),
-            size: M,
-            sink_dir: 0,
         ),
         (
             pos: (
@@ -22910,9 +22910,9 @@
             pos: (
                 x: 58,
                 y: 30,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -22921,9 +22921,9 @@
             pos: (
                 x: 58,
                 y: 30,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -22943,9 +22943,9 @@
             pos: (
                 x: 60,
                 y: 30,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -22954,9 +22954,9 @@
             pos: (
                 x: 60,
                 y: 30,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -23009,9 +23009,9 @@
             pos: (
                 x: 64,
                 y: 30,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -23020,9 +23020,9 @@
             pos: (
                 x: 64,
                 y: 30,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -23042,9 +23042,9 @@
             pos: (
                 x: 66,
                 y: 30,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -23053,9 +23053,9 @@
             pos: (
                 x: 66,
                 y: 30,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -23207,9 +23207,9 @@
             pos: (
                 x: 76,
                 y: 30,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -23218,9 +23218,9 @@
             pos: (
                 x: 76,
                 y: 30,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -23240,9 +23240,9 @@
             pos: (
                 x: 78,
                 y: 30,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -23251,9 +23251,9 @@
             pos: (
                 x: 78,
                 y: 30,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -23306,9 +23306,9 @@
             pos: (
                 x: 82,
                 y: 30,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -23317,9 +23317,9 @@
             pos: (
                 x: 82,
                 y: 30,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -23361,23 +23361,23 @@
             pos: (
                 x: 85,
                 y: 30,
-                level: 2,
-            ),
-            kind: ConveyorStraight,
-            rot: (0),
-            size: M,
-            sink_dir: 0,
-        ),
-        (
-            pos: (
-                x: 85,
-                y: 30,
                 level: 1,
             ),
             kind: Sink,
             rot: (0),
             size: M,
             sink_dir: 276,
+        ),
+        (
+            pos: (
+                x: 85,
+                y: 30,
+                level: 2,
+            ),
+            kind: ConveyorStraight,
+            rot: (0),
+            size: M,
+            sink_dir: 0,
         ),
         (
             pos: (
@@ -23405,9 +23405,9 @@
             pos: (
                 x: 88,
                 y: 30,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -23416,9 +23416,9 @@
             pos: (
                 x: 88,
                 y: 30,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -23460,23 +23460,23 @@
             pos: (
                 x: 91,
                 y: 30,
-                level: 2,
-            ),
-            kind: ConveyorStraight,
-            rot: (0),
-            size: M,
-            sink_dir: 0,
-        ),
-        (
-            pos: (
-                x: 91,
-                y: 30,
                 level: 1,
             ),
             kind: Sink,
             rot: (0),
             size: M,
             sink_dir: 277,
+        ),
+        (
+            pos: (
+                x: 91,
+                y: 30,
+                level: 2,
+            ),
+            kind: ConveyorStraight,
+            rot: (0),
+            size: M,
+            sink_dir: 0,
         ),
         (
             pos: (
@@ -23504,9 +23504,9 @@
             pos: (
                 x: 94,
                 y: 30,
-                level: 1,
+                level: 2,
             ),
-            kind: ConveyorTee,
+            kind: ConveyorStraight,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -23515,9 +23515,9 @@
             pos: (
                 x: 94,
                 y: 30,
-                level: 2,
+                level: 1,
             ),
-            kind: ConveyorStraight,
+            kind: ConveyorTee,
             rot: (0),
             size: M,
             sink_dir: 0,
@@ -23559,23 +23559,23 @@
             pos: (
                 x: 97,
                 y: 30,
-                level: 2,
-            ),
-            kind: ConveyorStraight,
-            rot: (0),
-            size: M,
-            sink_dir: 0,
-        ),
-        (
-            pos: (
-                x: 97,
-                y: 30,
                 level: 1,
             ),
             kind: Sink,
             rot: (0),
             size: M,
             sink_dir: 278,
+        ),
+        (
+            pos: (
+                x: 97,
+                y: 30,
+                level: 2,
+            ),
+            kind: ConveyorStraight,
+            rot: (0),
+            size: M,
+            sink_dir: 0,
         ),
         (
             pos: (
@@ -23636,7 +23636,7 @@
             pos: (
                 x: 102,
                 y: 30,
-                level: 2,
+                level: 1,
             ),
             kind: Lift,
             rot: (0),
@@ -23647,7 +23647,7 @@
             pos: (
                 x: 102,
                 y: 30,
-                level: 1,
+                level: 2,
             ),
             kind: Lift,
             rot: (0),
@@ -29378,7 +29378,7 @@
             pos: (
                 x: 58,
                 y: 44,
-                level: 0,
+                level: 1,
             ),
             kind: Lift,
             rot: (0),
@@ -29389,7 +29389,7 @@
             pos: (
                 x: 58,
                 y: 44,
-                level: 1,
+                level: 0,
             ),
             kind: Lift,
             rot: (0),
@@ -30478,7 +30478,7 @@
             pos: (
                 x: 82,
                 y: 48,
-                level: 1,
+                level: 0,
             ),
             kind: Lift,
             rot: (0),
@@ -30489,7 +30489,7 @@
             pos: (
                 x: 82,
                 y: 48,
-                level: 0,
+                level: 1,
             ),
             kind: Lift,
             rot: (0),
@@ -30797,7 +30797,7 @@
             pos: (
                 x: 88,
                 y: 49,
-                level: 1,
+                level: 0,
             ),
             kind: Lift,
             rot: (0),
@@ -30808,7 +30808,7 @@
             pos: (
                 x: 88,
                 y: 49,
-                level: 0,
+                level: 1,
             ),
             kind: Lift,
             rot: (0),
@@ -31391,7 +31391,7 @@
             pos: (
                 x: 100,
                 y: 51,
-                level: 1,
+                level: 0,
             ),
             kind: Lift,
             rot: (0),
@@ -31402,7 +31402,7 @@
             pos: (
                 x: 100,
                 y: 51,
-                level: 0,
+                level: 1,
             ),
             kind: Lift,
             rot: (0),

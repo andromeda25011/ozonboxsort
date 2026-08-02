@@ -391,17 +391,24 @@ pub fn camera_pan_zoom(
     map: Res<MapRes>,
     windows: Query<&Window>,
     mut scroll: MessageReader<bevy::input::mouse::MouseWheel>,
+    mut view: ResMut<crate::view::ViewState>,
 ) {
+    // PageUp/PageDown walk the storeys. A plan shows one floor at a time, so
+    // there has to be a way to reach the other one — and the mezzanine holds all
+    // four hundred chutes, which is most of what there is to look at.
+    let top = map.0.tiles().map(|t| t.pos.level).max().unwrap_or(0);
+    if keys.just_pressed(KeyCode::PageUp) && view.level < top {
+        view.level += 1;
+    }
+    if keys.just_pressed(KeyCode::PageDown) && view.level > 0 {
+        view.level -= 1;
+    }
+
     let Ok((mut tf, mut projection)) = camera_q.single_mut() else {
         return;
     };
 
-    let (bounds_w, map_h) = map.0.bounds.world_size();
-    // Storeys are drawn side by side, so the drawing is wider than one floor's
-    // bounds. Fitting to the bounds alone framed the ground floor and left the
-    // mezzanine off-screen entirely.
-    let storeys = map.0.tiles().map(|t| t.pos.level).max().unwrap_or(0) as f32;
-    let map_w = bounds_w * (storeys + 1.0) + storeys * crate::map::TILE_PX * 4.0;
+    let (map_w, map_h) = map.0.bounds.world_size();
     let (vw, vh) = windows
         .iter()
         .next()
@@ -413,8 +420,8 @@ pub fn camera_pan_zoom(
     let fit = (map_w / vw.max(1.0)).max(map_h / vh.max(1.0)) * 1.06;
     let max_zoom = (fit * 1.5).max(4.0);
 
-    // F (or Home) frames the entire facility, both storeys — the fastest way
-    // back when zoomed into a corner.
+    // F (or Home) frames the whole floor — the fastest way back when zoomed
+    // into a corner. PageUp/PageDown change which floor that is.
     if keys.just_pressed(KeyCode::KeyF) || keys.just_pressed(KeyCode::Home) {
         tf.translation.x = map_w * 0.5;
         tf.translation.y = map_h * 0.5;

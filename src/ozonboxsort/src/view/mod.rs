@@ -33,6 +33,20 @@ pub struct JamOverlay {
 #[derive(Component)]
 pub struct FloorRoot;
 
+/// What the plan is currently showing.
+#[derive(Resource, Default)]
+pub struct ViewState {
+    /// Storey on screen. A plan shows one floor at a time; PageUp/PageDown
+    /// switch, and the HUD says which.
+    pub level: i8,
+    /// Tint every tile by its functional zone instead of drawing its sprite.
+    ///
+    /// Answers "what is this part of the hall for" directly, which a grid of
+    /// belt sprites does not — the zones are otherwise only a number in a
+    /// status line.
+    pub zones: bool,
+}
+
 #[derive(Component)]
 pub struct AnimFrame {
     /// 0 = straight, 1 = turn, 2 = tee family.
@@ -79,8 +93,9 @@ pub fn rebuild_map_visuals(
     existing: Query<Entity, With<MapTileVisual>>,
     floor_q: Query<Entity, With<FloorRoot>>,
     mode: Res<AppMode>,
+    view: Res<ViewState>,
 ) {
-    if !rebuild.needed && !map.is_changed() && !lang.is_changed() {
+    if !rebuild.needed && !map.is_changed() && !lang.is_changed() && !view.is_changed() {
         return;
     }
     // Cyrillic captions (e.g. «Тройник») need the UI font; spawning Text2d before
@@ -91,6 +106,7 @@ pub fn rebuild_map_visuals(
     }
     rebuild.needed = false;
 
+    let view = &*view;
     let floor = floor_q.iter().next();
     spawn_or_replace_floor(&mut commands, &map, floor);
 
@@ -102,28 +118,41 @@ pub fn rebuild_map_visuals(
         rebuild.highlight_errors.iter().copied().collect();
     let lang = *lang;
 
-    // Storeys are drawn side by side, like the sheets of a plan. Stacking them
-    // in the same coordinates — which is what happened while the renderer
-    // ignored `level` — puts the mezzanine's chutes on top of the ground floor's
-    // belts: 275 cells of the demo map overlap that way, every one of them a
-    // pair of tiles on different floors. On screen it reads as conveyors
-    // crossing through each other and a topology that could not be built.
-    let level_offset_x = map
-        .0
-        .tiles()
-        .map(|t| t.pos.x + t.size.footprint().0)
-        .max()
-        .unwrap_or(0) as f32
-        * TILE_PX
-        + TILE_PX * 4.0;
-
-    for tile in map.0.tiles() {
+    // One storey at a time, in the building's own coordinates.
+    //
+    // Two wrong answers were tried before this one. Drawing every storey in the
+    // same place put the mezzanine's chutes on top of the ground floor's belts —
+    // 275 cells of the demo map hold tiles on two floors — and read as conveyors
+    // passing through each other. Offsetting the storeys sideways fixed the
+    // overlap but pushed the mezzanine outside the building's own walls, which
+    // reads as the chute zone having escaped the map. A floor plan shows one
+    // floor; `view.level` selects which, and PageUp/PageDown switch.
+    for tile in map.0.tiles().filter(|t| t.pos.level == view.level) {
         let (fw, fh) = tile.size.footprint();
         let (cx, cy) = tile.pos.world_center();
-        let wx = cx + (fw as f32 - 1.0) * TILE_PX * 0.5 + tile.pos.level as f32 * level_offset_x;
+        let wx = cx + (fw as f32 - 1.0) * TILE_PX * 0.5;
         let wy = cy + (fh as f32 - 1.0) * TILE_PX * 0.5;
         let size = Vec2::new(fw as f32 * TILE_PX, fh as f32 * TILE_PX);
         let err = highlights.contains(&tile.node_id());
+
+        // Zone view replaces the sprites outright rather than tinting them.
+        // Belt art is detailed and reads as "a conveyor"; what the zone overlay
+        // has to answer is "what is this part of the hall for", and flat blocks
+        // of colour say that at a glance where a shaded sprite does not.
+        if view.zones {
+            let zone = crate::map::area::zone_of(tile.kind);
+            let [r, g, b] = zone_colour(zone);
+            commands.spawn((
+                MapTileVisual,
+                Sprite {
+                    color: Color::srgb(r, g, b),
+                    custom_size: Some(size * 0.96),
+                    ..default()
+                },
+                Transform::from_xyz(wx, wy, 0.0),
+            ));
+            continue;
+        }
 
         if let Some(sprite_kind) = conveyor_sprite_kind(tile.kind) {
             let rot = conveyor_rotation(tile.rot);
@@ -269,6 +298,25 @@ pub fn animate_belts(
 }
 
 /// On-screen size for conveyor art (S straight 64×32, S turn/tee 32×32).
+/// Zone colours, shared with the glTF export so the plan, the 3D model and the
+/// legend all read the same.
+fn zone_colour(zone: crate::map::area::Zone) -> [f32; 3] {
+    use crate::map::area::Zone;
+    match zone {
+        Zone::Intake => [0.20, 0.60, 0.35],
+        Zone::Induction => [0.35, 0.70, 0.85],
+        Zone::Sorting => [0.90, 0.55, 0.20],
+        Zone::Chutes => [0.85, 0.35, 0.30],
+        Zone::Packing => [0.65, 0.45, 0.75],
+        Zone::Palletizing => [0.45, 0.40, 0.80],
+        Zone::ShipBuffer => [0.30, 0.50, 0.70],
+        Zone::Dispatch => [0.25, 0.45, 0.65],
+        Zone::Nonsort => [0.80, 0.75, 0.25],
+        Zone::Transport => [0.55, 0.55, 0.58],
+        Zone::Structure => [0.30, 0.30, 0.33],
+    }
+}
+
 fn conveyor_draw_size(size: TileSize, sprite_kind: usize) -> Vec2 {
     match size {
         TileSize::S if sprite_kind == 0 => Vec2::new(TILE_PX, TILE_PX * 0.5),
@@ -284,6 +332,7 @@ pub fn sync_items(
     mode: Res<AppMode>,
     mut existing: Query<(Entity, &ItemVisual, &mut Transform, &mut Sprite)>,
     mut was_run: Local<bool>,
+    view: Res<ViewState>,
 ) {
     let running = *mode == AppMode::Run;
     if !running {
@@ -305,6 +354,12 @@ pub fn sync_items(
 
     let mut seen = std::collections::HashSet::new();
     for item in &snap.items {
+        // Only the storey on screen: a parcel riding the mezzanine would
+        // otherwise be drawn crossing the ground floor's belts, which is the
+        // same confusion the tiles had. `NodeId`'s third field is the level.
+        if item.node.2 != view.level {
+            continue;
+        }
         seen.insert(item.id);
         let color = dir_color(item.direction);
         if let Some(&e) = by_id.get(&item.id) {

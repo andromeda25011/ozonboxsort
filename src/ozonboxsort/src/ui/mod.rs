@@ -766,6 +766,7 @@ pub fn action_clicks(
     mut rebuild: ResMut<crate::view::RebuildMap>,
     mut lang: ResMut<Lang>,
     mut preview: ResMut<PreviewRequest>,
+    mut view: ResMut<crate::view::ViewState>,
     interaction: Query<(&Interaction, &ActionButton), Changed<Interaction>>,
 ) {
     for (inter, btn) in &interaction {
@@ -849,6 +850,7 @@ pub fn action_clicks(
             ActionKind::Preview => preview.toggle_requested = true,
             ActionKind::Zones => {
                 use crate::map::area::{service_areas, AreaReport};
+                view.zones = !view.zones;
                 let report = AreaReport::compute(&map.0);
                 let machines = map.0.tiles().filter(|t| t.kind.is_machine()).count();
                 let areas = service_areas(
@@ -858,9 +860,15 @@ pub fn action_clicks(
                     params.0.cap_scrap_store,
                 );
                 let total: f32 = areas.iter().map(|(_, m2)| *m2).sum();
-                // Reported against free floor, because that is where they sit —
-                // if they did not fit, the layout would owe the difference.
-                editor.status = i18n::status_zones(*lang, total, report.free_m2);
+                // The overlay answers "what is this part of the hall"; the line
+                // answers "and how much floor do the service areas need", which
+                // the map cannot show because they are not tiles.
+                editor.status = if view.zones {
+                    i18n::status_zones(*lang, total, report.free_m2)
+                } else {
+                    i18n::status_zones_off(*lang)
+                };
+                rebuild.needed = true;
             }
         }
     }
@@ -1138,6 +1146,7 @@ pub fn update_hud(
     mut q_charts: Query<&mut Text, (With<HudCharts>, Without<HudStatus>, Without<HudMetrics>, Without<HudInspect>, Without<ModeBadgeLabel>, Without<ClockLabel>)>,
     mut q_inspect: Query<&mut Text, (With<HudInspect>, Without<HudStatus>, Without<HudMetrics>, Without<HudCharts>, Without<ModeBadgeLabel>, Without<ClockLabel>)>,
     mut q_clock: Query<&mut Text, (With<ClockLabel>, Without<HudStatus>, Without<HudMetrics>, Without<HudInspect>, Without<HudCharts>, Without<ModeBadgeLabel>)>,
+    view: Res<crate::view::ViewState>,
 ) {
     let lang = *lang;
     let ru = matches!(lang, Lang::Ru);
@@ -1150,8 +1159,12 @@ pub fn update_hud(
             Some(k) => i18n::tile_label(lang, k),
             None => i18n::brush_empty(lang),
         };
+        // The storey has to be on screen somewhere: with the plan showing one
+        // floor at a time, an empty-looking hall is otherwise indistinguishable
+        // from being on the wrong level.
+        let floor = i18n::floor_label(lang, view.level);
         *t = Text::new(format!(
-            "{} · {} · rot={} · size={:?} · sink={}\n{}",
+            "{} · {} · rot={} · size={:?} · sink={} · {floor}\n{}",
             i18n::mode_label(lang, *mode == AppMode::Build),
             brush,
             editor.rot.0,
@@ -1344,6 +1357,7 @@ mod preview_tests {
             .insert_resource(Lang::Ru)
             .insert_resource(EditorState::default())
             .insert_resource(PreviewRequest::default())
+            .insert_resource(crate::view::ViewState::default())
             .insert_resource(SimRes::default())
             .add_systems(
                 Update,

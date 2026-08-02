@@ -216,6 +216,26 @@ pub fn status_zones(lang: Lang, needed_m2: f32, free_m2: f32) -> String {
     }
 }
 
+/// Which storey the plan is showing.
+pub fn floor_label(lang: Lang, level: i8) -> String {
+    match (lang, level) {
+        (Lang::Ru, 0) => "1 этаж".into(),
+        (Lang::Ru, 1) => "мезонин".into(),
+        (Lang::Ru, n) => format!("уровень {n}"),
+        (Lang::En, 0) => "ground".into(),
+        (Lang::En, 1) => "mezzanine".into(),
+        (Lang::En, n) => format!("level {n}"),
+    }
+}
+
+/// Zone overlay switched off.
+pub fn status_zones_off(lang: Lang) -> String {
+    match lang {
+        Lang::Ru => "Зоны выключены — обычный вид компоновки".into(),
+        Lang::En => "Zone overlay off — normal layout view".into(),
+    }
+}
+
 pub fn status_preview_off(lang: Lang) -> String {
     match lang {
         Lang::Ru => "3D-режим выключен".into(),
