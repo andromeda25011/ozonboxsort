@@ -85,6 +85,19 @@ python3 -m http.server -d web/dist 8080
 # → http://localhost:8080
 ```
 
+**Под Windows** — тот же скрипт на PowerShell, шаги и результат идентичны:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File web\build.ps1
+powershell -ExecutionPolicy Bypass -File web\build.ps1 -BuildProfile debug
+
+python -m http.server -d web\dist 8080
+```
+
+Запускать `build.sh` через Git Bash не нужно: он получает windows-путь и ломает
+его (`C:\...\build.sh` приходит как `C:Usersbuild.sh`), а `cargo` и
+`wasm-bindgen` под Windows и так нативные.
+
 Скрипт сам проверит, что версия `wasm-bindgen` совпадает с зафиксированной в
 `Cargo.lock`: при расхождении сгенерированная обвязка и `.wasm` разойдутся по ABI,
 и страница упадёт уже в браузере. `wasm-opt` необязателен — без него сборка

@@ -24,6 +24,14 @@ if [ "$have" != "$want" ]; then
   exit 1
 fi
 
+# The wasm target is a separate rustup component; without it cargo fails with a
+# message about a missing core, which does not point at the cause.
+if ! rustup target list --installed | grep -qx wasm32-unknown-unknown; then
+  echo "The wasm32-unknown-unknown target is not installed." >&2
+  echo "  rustup target add wasm32-unknown-unknown" >&2
+  exit 1
+fi
+
 profile="${1:-web}"
 case "$profile" in
   # Size-optimised, symbols stripped — see [profile.web] in the root Cargo.toml.
