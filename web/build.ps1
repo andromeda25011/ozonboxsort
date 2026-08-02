@@ -59,11 +59,47 @@ if ($have -ne $want) {
          "cargo install wasm-bindgen-cli --version $want"
 }
 
-# The wasm target is a separate rustup component; without it cargo fails with a
-# message about a missing core, which does not point at the cause.
-$targets = rustup target list --installed
-if ($targets -notcontains 'wasm32-unknown-unknown') {
-    Fail 'The wasm32-unknown-unknown target is not installed.' `
+# Pick a cargo whose rustc can actually build for wasm.
+#
+# The wasm target is a separate rustup component, and without it cargo fails
+# with "can't find crate for core", which does not point at the cause. The
+# obvious check -- "rustup target list --installed" -- is not enough: it answers
+# for rustup's *active* toolchain, which is not necessarily the cargo that runs.
+# A standalone Rust installation earlier in PATH than %USERPROFILE%\.cargo\bin
+# wins the name lookup, so "rustup target add" and the check can both report
+# success while a completely different cargo does the compiling and has no wasm
+# std anywhere near it.
+#
+# So ask each candidate directly: run its rustc, take its own sysroot, and look
+# for the target's std inside it. First one that has it, wins.
+function Test-WasmStd($rustcExe) {
+    try { $sysroot = (& $rustcExe --print sysroot 2>$null).Trim() } catch { return $false }
+    if (-not $sysroot) { return $false }
+    Test-Path (Join-Path $sysroot 'lib\rustlib\wasm32-unknown-unknown\lib')
+}
+
+$cargoCmd = $null
+$cargoArgs = @()
+if (Test-WasmStd 'rustc') {
+    # Plain PATH lookup already works, use it and keep the output familiar.
+    $cargoCmd = 'cargo'
+} elseif (Get-Command rustup -ErrorAction SilentlyContinue) {
+    # Fall back to whichever rustup toolchain has the target, and go through
+    # rustup explicitly so PATH order stops mattering.
+    foreach ($tc in (rustup toolchain list) -replace ' \(.*\)$', '') {
+        $probe = (& rustup run $tc rustc --print sysroot 2>$null | Select-Object -First 1)
+        if ($probe -and (Test-Path (Join-Path "$probe".Trim() 'lib\rustlib\wasm32-unknown-unknown\lib'))) {
+            $cargoCmd = 'rustup'
+            $cargoArgs = @('run', $tc, 'cargo')
+            Write-Host "==> using toolchain $tc (the cargo in PATH cannot target wasm)" -ForegroundColor Yellow
+            break
+        }
+    }
+}
+
+if (-not $cargoCmd) {
+    $which = (Get-Command cargo -ErrorAction SilentlyContinue).Source
+    Fail "No cargo available that can build for wasm32-unknown-unknown (tried $which)." `
          'rustup target add wasm32-unknown-unknown'
 }
 
@@ -74,7 +110,7 @@ switch ($BuildProfile) {
 }
 
 Write-Host "==> cargo build --target wasm32-unknown-unknown ($BuildProfile)"
-cargo build -p ozonboxsort --target wasm32-unknown-unknown @cargoFlags
+& $cargoCmd @cargoArgs build -p ozonboxsort --target wasm32-unknown-unknown @cargoFlags
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host '==> wasm-bindgen'

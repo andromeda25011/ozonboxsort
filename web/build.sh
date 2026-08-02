@@ -26,9 +26,18 @@ fi
 
 # The wasm target is a separate rustup component; without it cargo fails with a
 # message about a missing core, which does not point at the cause.
-if ! rustup target list --installed | grep -qx wasm32-unknown-unknown; then
-  echo "The wasm32-unknown-unknown target is not installed." >&2
-  echo "  rustup target add wasm32-unknown-unknown" >&2
+#
+# Ask the rustc that cargo will actually use, by looking for the target's std in
+# its own sysroot. "rustup target list --installed" answers for the *active*
+# toolchain, which is not necessarily the one building: with several toolchains
+# installed, "rustup target add" and the check can both report success while
+# cargo compiles with a different rustc that has no wasm std.
+sysroot="$(rustc --print sysroot)"
+if [ ! -d "$sysroot/lib/rustlib/wasm32-unknown-unknown" ]; then
+  echo "This rustc has no wasm32-unknown-unknown std:" >&2
+  echo "  $(rustc -vV | sed -n 's/^host: /host /p'), sysroot $sysroot" >&2
+  echo "Install the target for this toolchain specifically:" >&2
+  echo "  rustup target add wasm32-unknown-unknown --toolchain \"\$(rustup show active-toolchain | cut -d' ' -f1)\"" >&2
   exit 1
 fi
 
