@@ -391,7 +391,6 @@ Rust здесь идёт как собственное программное р
 - [`doc/VIDEO_SCRIPT.md`](doc/VIDEO_SCRIPT.md): сценарий 7-минутного демо-видео.
 - [`doc/RUN.md`](doc/RUN.md): порядок воспроизводимой проверки · [`Dockerfile`](Dockerfile).
 - [`doc/figures/`](doc/figures/): графики метрик · [`analytics/plot_metrics.py`](analytics/plot_metrics.py), их генератор из CSV.
-- [`presentation/`](presentation/), видео о ходе работ: done.mp4 («что сделано», ~2:23) и plan.mp4 («план», ~2:31). **Обязательная видеодемонстрация работы модели (≤7 мин)** записывается по сценарию [`doc/VIDEO_SCRIPT.md`](doc/VIDEO_SCRIPT.md) и будет добавлена в этот каталог.
 
 ---
 
