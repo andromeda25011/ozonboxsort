@@ -24,6 +24,23 @@ if [ "$have" != "$want" ]; then
   exit 1
 fi
 
+# The wasm target is a separate rustup component; without it cargo fails with a
+# message about a missing core, which does not point at the cause.
+#
+# Ask the rustc that cargo will actually use, by looking for the target's std in
+# its own sysroot. "rustup target list --installed" answers for the *active*
+# toolchain, which is not necessarily the one building: with several toolchains
+# installed, "rustup target add" and the check can both report success while
+# cargo compiles with a different rustc that has no wasm std.
+sysroot="$(rustc --print sysroot)"
+if [ ! -d "$sysroot/lib/rustlib/wasm32-unknown-unknown" ]; then
+  echo "This rustc has no wasm32-unknown-unknown std:" >&2
+  echo "  $(rustc -vV | sed -n 's/^host: /host /p'), sysroot $sysroot" >&2
+  echo "Install the target for this toolchain specifically:" >&2
+  echo "  rustup target add wasm32-unknown-unknown --toolchain \"\$(rustup show active-toolchain | cut -d' ' -f1)\"" >&2
+  exit 1
+fi
+
 profile="${1:-web}"
 case "$profile" in
   # Size-optimised, symbols stripped — see [profile.web] in the root Cargo.toml.
@@ -47,6 +64,19 @@ wasm-bindgen \
   "$root/target/wasm32-unknown-unknown/$target_dir/ozonboxsort.wasm"
 
 echo "==> assets + page"
+# wasm-opt halves the binary: 52M -> 25M on this project, and the browser has
+# to fetch every byte of it. Optional so the build still works without it, but
+# say what it costs rather than shipping twice the download in silence.
+if command -v wasm-opt >/dev/null 2>&1; then
+  echo "==> wasm-opt -Os"
+  wasm-opt -Os --strip-debug --strip-producers \
+    "$dist/ozonboxsort_bg.wasm" -o "$dist/ozonboxsort_bg.opt.wasm"
+  mv "$dist/ozonboxsort_bg.opt.wasm" "$dist/ozonboxsort_bg.wasm"
+else
+  echo "==> wasm-opt not found — bundle will be about twice the size" >&2
+  echo "    cargo install wasm-opt --version 0.116.1" >&2
+fi
+
 cp "$here/index.html" "$dist/index.html"
 # Bevy fetches assets relative to the page (see assets::assets_path under wasm32).
 cp -r "$root/src/assets" "$dist/assets"

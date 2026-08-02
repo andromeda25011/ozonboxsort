@@ -81,6 +81,18 @@ pub enum ActionKind {
     Lang,
     /// Toggle the in-window libobj 3D preview of the selected parcel.
     Preview,
+    /// Step to the next storey, wrapping at the top.
+    ///
+    /// The keyboard has PageUp/PageDown, but a plan that silently shows one of
+    /// two floors needs the control visible — otherwise the mezzanine, which
+    /// holds all four hundred chutes, is simply missing as far as the user can
+    /// tell.
+    Floor,
+    /// Report the service and welfare floor the layout needs (Q&A [09:33],
+    /// [47:39]). On demand rather than always on: these areas are computed
+    /// against the free space, not drawn as tiles, so showing them beside the
+    /// per-tile breakdown would read as if the same floor were counted twice.
+    Zones,
 }
 
 /// UI is built once the Cyrillic font asset is actually in memory.
@@ -121,7 +133,17 @@ fn setup_ui(commands: &mut Commands, assets: &GameAssets, lang: Lang) {
                 position_type: PositionType::Absolute,
                 top: Val::Px(10.0),
                 left: Val::Px(10.0),
-                bottom: Val::Px(42.0),
+                // Leaves the bottom-left strip free for the 3D preview overlay,
+                // which draws opaque and on top of everything: whatever it covers
+                // stops being clickable. The palette scrolls, so losing height
+                // costs nothing.
+                //
+                // As a share of the window, not a fixed 268 px, because the
+                // overlay is itself sized in shares (0.21 of height plus a 0.05
+                // margin). The fixed value held up to about 900 px tall and then
+                // fell behind: at 1080 the overlay reached twelve pixels into the
+                // palette, and those rows stopped responding to clicks.
+                bottom: Val::Percent(28.0),
                 width: Val::Px(168.0),
                 flex_direction: FlexDirection::Column,
                 row_gap: Val::Px(8.0),
@@ -144,6 +166,12 @@ fn setup_ui(commands: &mut Commands, assets: &GameAssets, lang: Lang) {
                 Node {
                     width: Val::Percent(100.0),
                     flex_grow: 1.0,
+                    // A flex item's floor is its content unless told otherwise,
+                    // so this box grew past the panel and the last brush hung
+                    // outside it — visible, unclickable, and there however much
+                    // room the window had. Zero lets it be smaller than what it
+                    // holds, which is what makes the scrolling actually engage.
+                    min_height: Val::Px(0.0),
                     flex_direction: FlexDirection::Column,
                     row_gap: Val::Px(4.0),
                     overflow: Overflow::scroll_y(),
@@ -182,6 +210,7 @@ fn setup_ui(commands: &mut Commands, assets: &GameAssets, lang: Lang) {
                     align_items: AlignItems::Center,
                     border: UiRect::all(Val::Px(1.0)),
                     margin: UiRect::right(Val::Px(6.0)),
+                    flex_shrink: 0.0,
                     ..default()
                 },
                 BackgroundColor(th::BG_PANEL_SOFT),
@@ -205,6 +234,7 @@ fn setup_ui(commands: &mut Commands, assets: &GameAssets, lang: Lang) {
                     align_items: AlignItems::Center,
                     border: UiRect::all(Val::Px(1.0)),
                     margin: UiRect::right(Val::Px(6.0)),
+                    flex_shrink: 0.0,
                     ..default()
                 },
                 BackgroundColor(th::BG_PANEL_SOFT),
@@ -224,6 +254,8 @@ fn setup_ui(commands: &mut Commands, assets: &GameAssets, lang: Lang) {
                 (ActionKind::Validate, LocKey::ActionValidate, BtnKind::Normal),
                 (ActionKind::RunStop, LocKey::ActionStart, BtnKind::Primary),
                 (ActionKind::Preview, LocKey::ActionPreview, BtnKind::Normal),
+                (ActionKind::Zones, LocKey::ActionZones, BtnKind::Normal),
+                (ActionKind::Floor, LocKey::ActionFloor, BtnKind::Normal),
             ] {
                 let label = t(lang, key).to_string();
                 let mut entity = p.spawn((
@@ -264,6 +296,9 @@ fn setup_ui(commands: &mut Commands, assets: &GameAssets, lang: Lang) {
                     padding: UiRect::axes(Val::Px(4.0), Val::Px(2.0)),
                     border: UiRect::all(Val::Px(1.0)),
                     margin: UiRect::horizontal(Val::Px(4.0)),
+                    // Like the buttons: shrink to nothing and the speed controls
+                    // are on screen but unclickable.
+                    flex_shrink: 0.0,
                     ..default()
                 },
                 BackgroundColor(th::BG_PANEL_SOFT),
@@ -341,7 +376,11 @@ fn setup_ui(commands: &mut Commands, assets: &GameAssets, lang: Lang) {
                 top: Val::Px(10.0),
                 right: Val::Px(10.0),
                 bottom: Val::Px(42.0),
+                // Fixed width keeps the metrics readable, but it must not eat a
+                // narrow window: capped at a third of it, below which the panel
+                // would leave the toolbar and canvas no room at all.
                 width: Val::Px(372.0),
+                max_width: Val::Percent(33.0),
                 flex_direction: FlexDirection::Column,
                 row_gap: Val::Px(8.0),
                 padding: UiRect::all(Val::Px(12.0)),
@@ -475,6 +514,9 @@ fn spawn_tool_btn(
             border: UiRect::all(Val::Px(1.0)),
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
+            // Twenty-odd brushes in a column: without this they compress
+            // together until the labels are unreadable rather than scrolling.
+            flex_shrink: 0.0,
             ..default()
         },
         BackgroundColor(bg),
@@ -746,6 +788,7 @@ pub fn action_clicks(
     mut rebuild: ResMut<crate::view::RebuildMap>,
     mut lang: ResMut<Lang>,
     mut preview: ResMut<PreviewRequest>,
+    mut view: ResMut<crate::view::ViewState>,
     interaction: Query<(&Interaction, &ActionButton), Changed<Interaction>>,
 ) {
     for (inter, btn) in &interaction {
@@ -827,6 +870,34 @@ pub fn action_clicks(
             // stores, so it lives in `apply_preview_request`; here we only raise
             // the request flag.
             ActionKind::Preview => preview.toggle_requested = true,
+            ActionKind::Floor => {
+                let top = map.0.tiles().map(|t| t.pos.level).max().unwrap_or(0);
+                view.floors = crate::view::next_floor_view(view.floors, top);
+                editor.status = i18n::status_floor(*lang, view.floors);
+                rebuild.needed = true;
+            }
+            ActionKind::Zones => {
+                use crate::map::area::{free_floor_m2, service_areas};
+                view.zones = !view.zones;
+                let free_m2 = free_floor_m2(&map.0);
+                let machines = map.0.tiles().filter(|t| t.kind.is_machine()).count();
+                let areas = service_areas(
+                    machines,
+                    params.0.n_manual_workers + 20,
+                    params.0.cap_tare_store,
+                    params.0.cap_scrap_store,
+                );
+                let total: f32 = areas.iter().map(|(_, m2)| *m2).sum();
+                // The overlay answers "what is this part of the hall"; the line
+                // answers "and how much floor do the service areas need", which
+                // the map cannot show because they are not tiles.
+                editor.status = if view.zones {
+                    i18n::status_zones(*lang, total, free_m2, &areas)
+                } else {
+                    i18n::status_zones_off(*lang)
+                };
+                rebuild.needed = true;
+            }
         }
     }
 }
@@ -848,6 +919,23 @@ pub struct PreviewRequest {
     pub shown_item: Option<u64>,
     /// Face turns of `shown_item` already replayed onto the podium body.
     pub shown_retries: u8,
+    /// Shape on the podium, kept so the corner view can be rebuilt after an
+    /// animation without going back to the sim for a parcel that may by then
+    /// have been sorted and dropped.
+    pub shown_shape: crate::sim::ShapeKind,
+    /// Seconds left of the turn currently being animated, if one is playing.
+    ///
+    /// The turn is what the mode exists to show, so it is played out over real
+    /// time instead of being applied instantly: §2.6 rescans resolve in a
+    /// fraction of a simulated second, and a parcel that snaps to its new face
+    /// between two frames shows nothing at all.
+    pub anim_left: Option<f32>,
+    /// Speed the run was going at when the animation started.
+    ///
+    /// Pausing is only half the job — the clock has to go back to what the user
+    /// had set, otherwise every turn silently leaves the run stopped and the
+    /// mode looks like it broke the simulation.
+    pub resume_speed: Option<crate::sim::Speed>,
 }
 
 /// Turns the preview mode on and off.
@@ -877,6 +965,12 @@ pub fn apply_preview_request(
         sim.0.face_turns.clear();
         request.shown_item = None;
         request.shown_retries = 0;
+        // Switching the mode off mid-animation must not leave the run stopped:
+        // the pause belongs to the preview, so it goes out with it.
+        request.anim_left = None;
+        if let Some(speed) = request.resume_speed.take() {
+            sim.0.apply(crate::sim::SimCommand::SetSpeed(speed));
+        }
         editor.status = i18n::status_preview_off(*lang);
         return;
     }
@@ -900,6 +994,7 @@ pub fn apply_preview_request(
     spawn_parcel_preview(shape, retries, &mut commands, &mut meshes, &mut materials);
     request.shown_item = id;
     request.shown_retries = retries;
+    request.shown_shape = shape;
     editor.status = i18n::status_preview_on(*lang);
 }
 
@@ -917,6 +1012,40 @@ fn spawn_parcel_preview(
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
 ) {
+    spawn_parcel_preview_at(
+        shape,
+        retries,
+        libobj::PreviewCorner::BottomLeft,
+        Vec2::new(0.16, 0.21),
+        // Clears the footer hint strip along the bottom edge.
+        0.05,
+        None,
+        commands,
+        meshes,
+        materials,
+    );
+}
+
+/// As [`spawn_parcel_preview`], but the caller chooses where and how large.
+///
+/// The idle podium sits in the bottom-left corner and stays small: the preview
+/// camera draws opaque and on top (`order: 1`), so whatever it covers stops
+/// being clickable, and the left strip below the palette is the only area no
+/// panel claims. A turn being animated is the exception — it goes to the middle
+/// of the frame, because that is the thing the user switched the mode on to
+/// watch, and it is gone again as soon as the animation ends.
+#[allow(clippy::too_many_arguments)]
+fn spawn_parcel_preview_at(
+    shape: crate::sim::ShapeKind,
+    retries: u8,
+    corner: libobj::PreviewCorner,
+    size: Vec2,
+    margin: f32,
+    face_turn_secs: Option<f32>,
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+) {
     let mut tovar = libobj::create_tovar(shape.to_tovar_shape(), &[]);
     for _ in 0..retries {
         // Same call the sim makes at the scanner on a recirculation pass.
@@ -924,13 +1053,25 @@ fn spawn_parcel_preview(
     }
     libobj::spawn_preview_overlay(
         tovar.as_ref(),
-        Vec2::new(0.30, 0.40),
+        size,
         commands,
         meshes,
         materials,
-        &libobj::PreviewOptions::default(),
+        &libobj::PreviewOptions {
+            corner,
+            margin,
+            face_turn_secs,
+            ..default()
+        },
     );
 }
+
+/// How long a face turn is played out for, in seconds of wall time.
+///
+/// Long enough to read as a turn rather than a jump, short enough that a busy
+/// run is not held up: at high speed several parcels can be turning at once and
+/// each one stops the clock.
+const FACE_TURN_ANIM_SECS: f32 = 1.2;
 
 /// While the mode is on: show each §2.6 face turn as it happens and pause.
 ///
@@ -944,6 +1085,7 @@ pub fn show_face_turns(
     mut request: ResMut<PreviewRequest>,
     mut editor: ResMut<EditorState>,
     lang: Res<Lang>,
+    time: Res<Time>,
     mut sim: ResMut<crate::sim::SimRes>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -952,6 +1094,32 @@ pub fn show_face_turns(
     if !request.enabled {
         return;
     }
+
+    // An animation already playing owns the podium and the clock: let it finish
+    // before looking at the queue, or a busy run would restart it every frame
+    // and the parcel would never actually turn.
+    if let Some(left) = request.anim_left {
+        let left = left - time.delta_secs();
+        if left > 0.0 {
+            request.anim_left = Some(left);
+            return;
+        }
+        request.anim_left = None;
+        // Back to the corner, small, so the HUD is usable again between turns.
+        libobj::despawn_preview_overlay(&mut commands, &open);
+        spawn_parcel_preview(
+            request.shown_shape,
+            request.shown_retries,
+            &mut commands,
+            &mut meshes,
+            &mut materials,
+        );
+        if let Some(speed) = request.resume_speed.take() {
+            sim.0.apply(crate::sim::SimCommand::SetSpeed(speed));
+        }
+        return;
+    }
+
     // Only the newest turn is worth showing: several can land in one frame at
     // high speed, and the podium can hold one parcel.
     let Some(turn) = sim.0.face_turns.last().copied() else {
@@ -959,17 +1127,30 @@ pub fn show_face_turns(
     };
     sim.0.face_turns.clear();
 
+    // Centre of the frame, and large: this is the moment the mode is for.
     libobj::despawn_preview_overlay(&mut commands, &open);
-    spawn_parcel_preview(
+    spawn_parcel_preview_at(
         turn.shape,
         turn.retry_count,
+        libobj::PreviewCorner::Center,
+        Vec2::new(0.42, 0.52),
+        0.0,
+        Some(FACE_TURN_ANIM_SECS),
         &mut commands,
         &mut meshes,
         &mut materials,
     );
     request.shown_item = Some(turn.item);
     request.shown_retries = turn.retry_count;
+    request.shown_shape = turn.shape;
 
+    // Remember what the clock was doing before stopping it. Reading the speed
+    // back afterwards would return `Paused` — the value we ourselves wrote.
+    let current = sim.0.speed;
+    if current != crate::sim::Speed::Paused {
+        request.resume_speed = Some(current);
+    }
+    request.anim_left = Some(FACE_TURN_ANIM_SECS);
     sim.0.apply(crate::sim::SimCommand::SetSpeed(crate::sim::Speed::Paused));
     editor.status = i18n::status_preview_turn(
         *lang,
@@ -993,6 +1174,7 @@ pub fn update_hud(
     mut q_charts: Query<&mut Text, (With<HudCharts>, Without<HudStatus>, Without<HudMetrics>, Without<HudInspect>, Without<ModeBadgeLabel>, Without<ClockLabel>)>,
     mut q_inspect: Query<&mut Text, (With<HudInspect>, Without<HudStatus>, Without<HudMetrics>, Without<HudCharts>, Without<ModeBadgeLabel>, Without<ClockLabel>)>,
     mut q_clock: Query<&mut Text, (With<ClockLabel>, Without<HudStatus>, Without<HudMetrics>, Without<HudInspect>, Without<HudCharts>, Without<ModeBadgeLabel>)>,
+    view: Res<crate::view::ViewState>,
 ) {
     let lang = *lang;
     let ru = matches!(lang, Lang::Ru);
@@ -1005,8 +1187,12 @@ pub fn update_hud(
             Some(k) => i18n::tile_label(lang, k),
             None => i18n::brush_empty(lang),
         };
+        // The storey has to be on screen somewhere: with the plan showing one
+        // floor at a time, an empty-looking hall is otherwise indistinguishable
+        // from being on the wrong level.
+        let floor = i18n::floor_label(lang, view.floors);
         *t = Text::new(format!(
-            "{} · {} · rot={} · size={:?} · sink={}\n{}",
+            "{} · {} · rot={} · size={:?} · sink={} · {floor}\n{}",
             i18n::mode_label(lang, *mode == AppMode::Build),
             brush,
             editor.rot.0,
@@ -1346,5 +1532,47 @@ mod preview_tests {
             before,
             "mode off must not touch the clock"
         );
+    }
+}
+
+#[cfg(test)]
+mod zones_button {
+    use super::*;
+
+    /// The Zones button must produce a status line with real numbers.
+    ///
+    /// It reads as broken when nothing appears, and the cause is usually
+    /// upstream of the text: the figure is computed but the button never gets
+    /// clicked because flex shrank it to zero width in a crowded toolbar. This
+    /// covers the half that can be tested headlessly — that the numbers exist
+    /// and reach the string.
+    #[test]
+    fn reports_service_floor() {
+        use crate::map::area::{free_floor_m2, service_areas};
+        let map = crate::map::demo_map();
+        let params = crate::sim::SimParams::analytics();
+        let free_m2 = free_floor_m2(&map);
+        let machines = map.tiles().filter(|t| t.kind.is_machine()).count();
+        let areas = service_areas(
+            machines,
+            params.n_manual_workers + 20,
+            params.cap_tare_store,
+            params.cap_scrap_store,
+        );
+        let total: f32 = areas.iter().map(|(_, m2)| *m2).sum();
+        let line = i18n::status_zones(Lang::Ru, total, free_m2, &areas);
+        assert!(total > 0.0, "service areas computed to zero");
+        assert!(
+            line.contains(&format!("{total:.0}")),
+            "status line is missing the figure it reports: {line}"
+        );
+        assert!(
+            line.contains(&format!("{:.0}", free_m2)),
+            "status line is missing the free-floor figure: {line}"
+        );
+        // English too: the button is in both languages and a missing arm would
+        // show a placeholder rather than a number.
+        let en = i18n::status_zones(Lang::En, total, free_m2, &areas);
+        assert!(en.contains("m²"), "English status line has no figures: {en}");
     }
 }

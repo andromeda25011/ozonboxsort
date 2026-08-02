@@ -3,8 +3,12 @@
 //! Sim `time` is continuous seconds from shift start. The calendar maps it to
 //! **Day / Hour / Minute / Second** (24 h days). Day 1 begins at `t = 0` → 00:00:00.
 
-#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
+// Reporting code: consumed by the `bench` CLI, which does not exist under
+// wasm32 — the browser build is the GUI alone. The module still compiles for
+// every target so its tests run everywhere, so on wasm it is genuinely unused
+// and says so here rather than being conditionally excluded, which would take
+// its tests out of the browser build with it.
 use serde::{Deserialize, Serialize};
 
 pub const SECONDS_PER_MINUTE: f64 = 60.0;
@@ -47,12 +51,7 @@ impl SimCalendar {
         }
     }
 
-    /// Exact second offset from Day 1 00:00:00 (ignores sub-second).
-    #[allow(dead_code)]
-    pub fn to_seconds(self) -> f32 {
-        self.to_seconds_f64() as f32
-    }
-
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn to_seconds_f64(self) -> f64 {
         let day0 = self.day.saturating_sub(1) as f64;
         day0 * SECONDS_PER_DAY
@@ -77,6 +76,8 @@ impl SimCalendar {
     }
 
     /// Compact `D3 14:32:05`.
+    /// Used by the bench report's JSON summary.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn format_compact(self) -> String {
         format!(
             "D{} {:02}:{:02}:{:02}",
@@ -95,6 +96,8 @@ pub struct CalendarDuration {
 }
 
 impl CalendarDuration {
+    /// Duration parsing is a CLI-flag concern.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn to_seconds(self) -> f64 {
         self.days * SECONDS_PER_DAY
             + self.hours * SECONDS_PER_HOUR

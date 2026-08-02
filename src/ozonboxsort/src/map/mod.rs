@@ -4,19 +4,26 @@ pub mod ports;
 mod validate;
 pub mod demo;
 pub mod area;
+// Report-only modules: the analytical cross-check, the cost model and the glTF
+// export all exist for the `bench` CLI, which is not built for wasm32 — the
+// browser target is the GUI alone. Excluding them outright keeps the browser
+// build free of code it cannot reach, and means no module has to carry a
+// blanket `allow(dead_code)` to stay quiet there.
+#[cfg(not(target_arch = "wasm32"))]
 pub mod area_model;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod economics;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod gltf;
 
 pub use ports::{Dir, build_adjacency};
 pub use validate::validate_map;
 pub use demo::demo_map;
-// Area reporting is consumed by the bench report, which is native-only; the
-// module itself stays compiled under WASM so the analytical cross-check keeps
-// building (and its test keeps running) on every target.
-#[cfg_attr(target_arch = "wasm32", allow(unused_imports))]
-pub use area::AreaReport;
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+// Saving and loading are native-only, and so is the path type they need.
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 
 /// Pixel size of one M-tile on screen.
@@ -55,6 +62,21 @@ pub enum TileKind {
     Wall,
     ConveyorStraight,
     ConveyorTurn,
+    /// Mirror of [`TileKind::ConveyorTurn`]: inbound west, outbound *south*.
+    ///
+    /// `ConveyorTurn` is fixed-chirality (CCW), so a clockwise corner could not
+    /// be expressed at all. Layouts worked around it with `ConveyorTee`, whose
+    /// third port then dangles into empty floor — visible on the map as tees
+    /// wired to nothing at the ends of the trunk band.
+    ConveyorTurnCw,
+    /// Vertical conveyor joining a cell to the one directly above or below it.
+    ///
+    /// The only way between storeys. Everything the mezzanine holds has to pass
+    /// through one of these in both directions, which is the price of the
+    /// vertical layout: floor area is bought with a throughput constraint, not
+    /// conjured. A lift is rated like the sorter it serves (~0.36 s/parcel),
+    /// so one per island carries that island's stream.
+    Lift,
     /// Through-divert junction: continue N/S and peel/merge E/W (no dedicated art yet).
     ConveyorTee,
     /// T-merge: N+S in → W out at Rot(0). Art: `conveyor-s-2-0-*`.
@@ -88,6 +110,7 @@ pub enum TileKind {
 pub const PALETTE: &[(TileKind, TileSize, &str)] = &[
     (TileKind::ConveyorStraight, TileSize::M, "Conv M"),
     (TileKind::ConveyorTurn, TileSize::M, "Turn"),
+    (TileKind::ConveyorTurnCw, TileSize::M, "Turn CW"),
     (TileKind::ConveyorTeeSplit, TileSize::S, "T-split"),
     (TileKind::ConveyorTeeMerge, TileSize::S, "T-merge"),
     (TileKind::ConveyorTee, TileSize::M, "Tee"),
@@ -118,6 +141,8 @@ impl TileKind {
             TileKind::Wall => "Wall",
             TileKind::ConveyorStraight => "Conv",
             TileKind::ConveyorTurn => "Turn",
+            TileKind::ConveyorTurnCw => "TurnCW",
+            TileKind::Lift => "Lift",
             TileKind::ConveyorTee => "Tee",
             TileKind::ConveyorTeeMerge => "T-merge",
             TileKind::ConveyorTeeSplit => "T-split",
@@ -153,6 +178,7 @@ impl TileKind {
                 | TileKind::DockOut
                 | TileKind::Depalletizer
                 | TileKind::ManualSort
+                | TileKind::Lift
         )
     }
 
@@ -169,6 +195,7 @@ impl TileKind {
                 | TileKind::Singulator
                 | TileKind::Depalletizer
                 | TileKind::ManualSort
+                | TileKind::Lift
         )
     }
 
@@ -177,6 +204,7 @@ impl TileKind {
             self,
             TileKind::ConveyorStraight
                 | TileKind::ConveyorTurn
+                | TileKind::ConveyorTurnCw
                 | TileKind::ConveyorTee
                 | TileKind::ConveyorTeeMerge
                 | TileKind::ConveyorTeeSplit
@@ -209,9 +237,19 @@ impl TileKind {
             TileKind::Scanner => 4,
             TileKind::Sorter => 8,
             TileKind::Buffer => 6,
+            // Carriers in transit at once: 6 m of rise at 0.4 m pitch. Four was
+            // a guess, and it made the lift narrower than the feed column it
+            // replaced.
+            TileKind::Lift => 15,
             TileKind::ShipBuffer => 300, // pallets (§3а.9)
             TileKind::Seal => 4,
-            TileKind::Palletizer => 12, // open KTYa waiting to form a pallet
+            // Open KTYa waiting to form a pallet. Must hold a whole pallet:
+            // §3а.8 stacks `ktya_per_pallet` = 20 boxes, so a cap of 12 meant a
+            // full pallet could never be assembled — only partial flushes on a
+            // direction change. On a long hall that stayed hidden because boxes
+            // trickled in; shorten the runs and the queue hits the cap, the cell
+            // starts refusing arrivals, and the jam walks back up the line.
+            TileKind::Palletizer => 24,
             TileKind::Singulator => 4,
             TileKind::Depalletizer => 4,
             TileKind::ManualSort => 4,
@@ -219,6 +257,7 @@ impl TileKind {
             TileKind::DockOut => 80,
             TileKind::ConveyorStraight
             | TileKind::ConveyorTurn
+            | TileKind::ConveyorTurnCw
             | TileKind::ConveyorTee
             | TileKind::ConveyorTeeMerge
             | TileKind::ConveyorTeeSplit => 3,
@@ -233,6 +272,13 @@ impl TileKind {
             TileKind::Scanner => 0.18,
             TileKind::Sorter => 0.36,
             TileKind::Buffer => 0.08,
+            // Discharge tact of a continuous vertical conveyor: carrier pitch
+            // over belt speed, 0.4 m / 1.5 m/s. That is the machine's own
+            // physics — 13.5k parcels/h, comfortably over an island's 10k. The
+            // previous 0.36 s was copied from the sorter's rate, which is not
+            // what a lift does, and at the more obvious 0.5 m / 1.2 m/s it
+            // would have run at 8.6k and throttled the island it serves.
+            TileKind::Lift => 0.27,
             TileKind::ShipBuffer => 0.05,
             TileKind::Seal => 3.6,
             TileKind::Palletizer => 8.0,
@@ -242,6 +288,7 @@ impl TileKind {
             TileKind::DockOut => 0.1,
             TileKind::ConveyorStraight
             | TileKind::ConveyorTurn
+            | TileKind::ConveyorTurnCw
             | TileKind::ConveyorTee
             | TileKind::ConveyorTeeMerge
             | TileKind::ConveyorTeeSplit => 0.0,
@@ -272,17 +319,32 @@ impl Rot {
 pub struct CellPos {
     pub x: i32,
     pub y: i32,
+    /// Storey. 0 is the ground floor, 1 the mezzanine.
+    ///
+    /// Cells on different levels are never neighbours, however close their x/y:
+    /// a chute directly above a belt is separated by a floor slab, not a metre
+    /// of air. Only a [`TileKind::Lift`] joins the two, which is what makes the
+    /// vertical layout an engineering choice with a throughput cost rather than
+    /// free extra room.
+    #[serde(default)]
+    pub level: i8,
 }
 
 impl CellPos {
     pub fn new(x: i32, y: i32) -> Self {
-        Self { x, y }
+        Self { x, y, level: 0 }
+    }
+
+    /// Same footprint, but on `level`.
+    pub fn at_level(x: i32, y: i32, level: i8) -> Self {
+        Self { x, y, level }
     }
 
     pub fn offset(self, dx: i32, dy: i32) -> Self {
         Self {
             x: self.x + dx,
             y: self.y + dy,
+            level: self.level,
         }
     }
 
@@ -323,7 +385,7 @@ impl Tile {
     }
 
     pub fn node_id(&self) -> NodeId {
-        NodeId(self.pos.x, self.pos.y)
+        NodeId(self.pos.x, self.pos.y, self.pos.level)
     }
 
     /// Occupancy cap. L belts/buffers are takeaway/mainline (denser than singulated M).
@@ -333,6 +395,7 @@ impl Tile {
             (
                 TileKind::ConveyorStraight
                 | TileKind::ConveyorTurn
+                | TileKind::ConveyorTurnCw
                 | TileKind::ConveyorTee
                 | TileKind::ConveyorTeeMerge
                 | TileKind::ConveyorTeeSplit,
@@ -341,6 +404,7 @@ impl Tile {
             (
                 TileKind::ConveyorStraight
                 | TileKind::ConveyorTurn
+                | TileKind::ConveyorTurnCw
                 | TileKind::ConveyorTee
                 | TileKind::ConveyorTeeMerge
                 | TileKind::ConveyorTeeSplit,
@@ -358,11 +422,17 @@ impl Tile {
 /// `Ord` is derived so the sim can key nodes in a `BTreeMap` for deterministic,
 /// seed-reproducible iteration (HashMap order is randomized per process).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub struct NodeId(pub i32, pub i32);
+/// Identity of a placed tile: x, y and storey.
+///
+/// The storey is part of the identity, not decoration. Without it two tiles in
+/// the same column on different levels share an id and silently overwrite each
+/// other in every map keyed by `NodeId` — occupancy, adjacency, node state — so
+/// a mezzanine could not be built at all.
+pub struct NodeId(pub i32, pub i32, pub i8);
 
 impl NodeId {
     pub fn pos(self) -> CellPos {
-        CellPos::new(self.0, self.1)
+        CellPos::at_level(self.0, self.1, self.2)
     }
 }
 
@@ -399,11 +469,13 @@ impl MapDocument {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn load_ron(path: impl AsRef<Path>) -> Result<Self, String> {
         let text = std::fs::read_to_string(path.as_ref()).map_err(|e| e.to_string())?;
         ron::from_str(&text).map_err(|e| e.to_string())
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn save_ron(&self, path: impl AsRef<Path>) -> Result<(), String> {
         let text = ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())
             .map_err(|e| e.to_string())?;
@@ -438,6 +510,7 @@ impl Map {
         map
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn to_document(&self) -> MapDocument {
         let mut tiles: Vec<_> = self.tiles.values().cloned().collect();
         tiles.sort_by_key(|t| (t.pos.y, t.pos.x));

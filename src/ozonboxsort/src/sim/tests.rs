@@ -23,7 +23,14 @@ fn demo_matches_analytics_counts() {
     assert_eq!(chutes, DEMO_CHUTES as usize);
     assert_eq!(gates, DEMO_GATES as usize);
     assert_eq!(ships, 1);
-    assert_eq!(manuals, 1);
+    // A hall of workstations, not one tile: §3б.1 puts ~22 people on the
+    // residual nonsort stream, and they need floor. One cell for all of them
+    // understated the manual area by three orders of magnitude and hid the part
+    // of the process that automation is measured against.
+    assert!(
+        manuals >= 20,
+        "manual sorting should be a block of stations, got {manuals} cell(s)"
+    );
     assert_eq!(docks, 8, "ROAD_TO_100K §4: eight inbound docks");
 }
 
@@ -62,18 +69,28 @@ fn induction_and_recirc_use_conveyors_not_buffers() {
         );
     }
     // Each island has a §2.6 U-loop row immediately south of the scanner.
-    for i in 0..DEMO_SORTERS {
-        let y = 3 + i * 42;
-        let scan = map
-            .tiles()
-            .find(|t| t.kind == TileKind::Scanner && t.pos.y == y)
-            .expect("scanner");
+    //
+    // Found from the scanners themselves rather than from a hardcoded row
+    // pitch: the islands moved when the chutes went up to the mezzanine, and a
+    // test written against the old spacing stops checking anything real long
+    // before it starts failing.
+    let scanners: Vec<_> = map
+        .tiles()
+        .filter(|t| t.kind == TileKind::Scanner)
+        .collect();
+    assert_eq!(
+        scanners.len(),
+        DEMO_SORTERS as usize,
+        "one scanner per island"
+    );
+    for scan in scanners {
         let loop_cell = map
-            .get_at(CellPos::new(scan.pos.x, y - 1))
-            .expect("recirc loop cell south of scanner");
+            .get_at(CellPos::at_level(scan.pos.x, scan.pos.y - 1, scan.pos.level))
+            .unwrap_or_else(|| panic!("no recirc loop cell south of scanner at {:?}", scan.pos));
         assert!(
             loop_cell.kind.is_conveyor(),
-            "recirc south of scanner should be conveyor/tee, got {:?}",
+            "recirc south of scanner at {:?} should be conveyor/tee, got {:?}",
+            scan.pos,
             loop_cell.kind
         );
     }
@@ -121,6 +138,10 @@ fn chute_damage_is_scoped_to_the_box_not_each_parcel() {
     let mut world = SimWorld::default();
     let mut params = SimParams::default();
     params.p_kty_dmg_sort = 1.0;
+    // Give the empty-tare yard room to spare. It is bounded now (Q&A [67:25]),
+    // and a full yard sends sound boxes to the baler — real behaviour, but a
+    // second source of scrap that would mask what this test measures.
+    params.cap_tare_store = u32::MAX;
     params.rng_seed = 11;
     params.arr_truck_in = 2.0;
     params.t_unload = 1.0;
@@ -179,7 +200,17 @@ fn analytics_params_match_spec() {
     let p = SimParams::analytics();
     assert_eq!(p.target_items_per_hour, 100_000.0);
     assert_eq!(p.num_directions, 400);
-    assert_eq!(p.p_nonsort, 0.04);
+    // Residual in-house rejects, not a share of the inbound stream: unsortable
+    // goods are separated upstream and never reach this block (Q&A [15:26]).
+    assert_eq!(p.p_nonsort, 0.02);
+    assert_eq!(p.p_high_value, 0.004);
+    // A KTYa is capped by what the equipment can lift, and the sizing of every
+    // downstream handler depends on it holding.
+    assert_eq!(p.max_ktya_mass_kg, 30.0);
+    assert_eq!(p.max_parcel_mass_kg, 10.0);
+    // Ten sorters covered the target only while 4% of the stream was written off
+    // as inbound nonsort and planned service was ignored (Q&A [42:09]).
+    assert_eq!(p.sorters_required(), 12);
     assert_eq!(p.p_scrap, 0.20);
     assert_eq!(p.fill_mean, 24.0);
     assert_eq!(p.fill_min, 12.0);
@@ -188,7 +219,10 @@ fn analytics_params_match_spec() {
     assert_eq!(p.cap_ship_buffer, 300);
     assert_eq!(p.rollcage_capacity, 24);
     assert_eq!(p.items_per_truck_in, 17_280);
-    assert_eq!(p.pallets_per_truck_out, 16);
+    // The 16+16 split is not fixed and spare slots may take pallets
+    // (Q&A [19:20], [20:23]); with nonsort gone the trailer is all pallets,
+    // which is what moves the bottleneck off the gates and onto the sorter.
+    assert_eq!(p.pallets_per_truck_out, 32);
     assert_eq!(p.rollcages_per_truck_out, 16);
 }
 
@@ -337,9 +371,15 @@ fn sorter_does_not_reach_foreign_direction_chutes() {
         .tiles()
         .find(|t| t.kind == TileKind::Sink && t.sink_dir == 0)
         .expect("chute0");
+    // Island 0's sorter is the northernmost one, not "the one on chute 0's row":
+    // with the chutes on the mezzanine a chute shares no row with any sorter, so
+    // matching on `y` silently picked whichever sorter happened to line up and
+    // then reported it reaching foreign directions.
+    let _ = sink0;
     let sorter0 = map
         .tiles()
-        .find(|t| t.kind == TileKind::Sorter && t.pos.y == sink0.pos.y)
+        .filter(|t| t.kind == TileKind::Sorter)
+        .min_by_key(|t| t.pos.y)
         .expect("sorter0")
         .node_id();
     let mut seen = std::collections::HashSet::new();
@@ -524,7 +564,7 @@ fn belt_tiles_are_single_file() {
 fn belt_size_matches_cargo_gauge() {
     // ROAD_TO_100K §4.1: the size of a belt follows what physically rides on it.
     // S = loose parcel after singulation, M = mainline parcels, L = KTYa/pallets.
-    use crate::map::demo::{CHUTE_X, GATE_FEED_X, PALLET_X, SCAN_X};
+    use crate::map::demo::{PALLET_X, SCAN_X};
     let map = demo_map();
 
     // Chute rows only: the nonsort corridor to ManualSort also crosses this column
@@ -534,10 +574,24 @@ fn belt_size_matches_cargo_gauge() {
         .filter(|t| t.kind == TileKind::Sink)
         .map(|t| t.pos.y)
         .collect();
+    // Takeaway belts sit beside the chutes, on the chutes' own storey. Matching
+    // by column alone also caught the level-2 distribution gallery that crosses
+    // overhead, which carries loose parcels and is rightly M gauge.
+    let chute_level = map
+        .tiles()
+        .find(|t| t.kind == TileKind::Sink)
+        .map(|t| t.pos.level)
+        .expect("chutes exist");
     let takeaway: Vec<_> = map
         .tiles()
         .filter(|t| {
-            t.kind.is_conveyor() && t.pos.x == CHUTE_X + 1 && chute_rows.contains(&t.pos.y)
+            t.kind.is_conveyor()
+                && t.pos.level == chute_level
+                && chute_rows.contains(&t.pos.y)
+                && map
+                    .get_at(CellPos::at_level(t.pos.x - 1, t.pos.y, chute_level))
+                    .map(|w| w.kind == TileKind::Sink)
+                    .unwrap_or(false)
         })
         .collect();
     assert!(
@@ -559,24 +613,43 @@ fn belt_size_matches_cargo_gauge() {
     // pallets south to the ship buffer, so it is the pallet-gauge run (§4.1).
     // Its cells are L except at the island diverts, which are junctions and one
     // cell wide by construction.
+    // Ground floor only: the level-2 distribution gallery crosses this column
+    // overhead, and it carries loose parcels rather than pallets.
     let pallet_col: Vec<_> = map
         .tiles()
-        .filter(|t| t.kind.is_conveyor() && t.pos.x == PALLET_X + 1)
+        .filter(|t| t.kind.is_conveyor() && t.pos.x == PALLET_X + 1 && t.pos.level == 0)
         .collect();
     assert!(!pallet_col.is_empty(), "no pallet column east of the palletizers");
-    let l_cells = pallet_col
-        .iter()
-        .filter(|t| t.size == TileSize::L)
-        .count();
     let junctions = pallet_col
         .iter()
         .filter(|t| t.kind == TileKind::ConveyorTee)
         .count();
-    assert!(
-        l_cells > pallet_col.len() / 2,
-        "pallet column should be mostly L (pallet 800×1200): {l_cells} of {}",
-        pallet_col.len()
-    );
+    // Straight runs carry the pallet and must be L (800×1200); junctions are
+    // single cells by construction and cannot be.
+    //
+    // Counting both together made this a test of island spacing rather than of
+    // gauge: junctions sit on every island row and every mezzanine landing row,
+    // and once those rows crowded together the share of L fell below half with
+    // no straight run having changed size.
+    let straights: Vec<_> = pallet_col
+        .iter()
+        .filter(|t| t.kind != TileKind::ConveyorTee)
+        .collect();
+    // An L needs two clear rows. Where a junction sits directly below, only an
+    // M fits — that is the layout being dense, not the gauge being wrong, so the
+    // check is that no straight is needlessly narrow: every M must have a
+    // junction immediately south of it.
+    for t in &straights {
+        if t.size == TileSize::L {
+            continue;
+        }
+        let below = map.get_at(CellPos::at_level(t.pos.x, t.pos.y + 1, t.pos.level));
+        assert!(
+            below.map(|b| b.kind == TileKind::ConveyorTee).unwrap_or(false),
+            "pallet column straight at {:?} is M with room for an L (pallet 800×1200)",
+            t.pos
+        );
+    }
     // One divert per island plus the ship row; anything else means the column
     // broke into pieces and pallets would be stranded.
     assert_eq!(
@@ -593,9 +666,19 @@ fn belt_size_matches_cargo_gauge() {
         );
     }
 
+    // A gate approach is the belt that feeds a gate, so it is identified by
+    // having one to its east — not by sitting in that column, which the
+    // mezzanine landing runs also cross on their way west to the spine.
     let gate_approach: Vec<_> = map
         .tiles()
-        .filter(|t| t.kind.is_conveyor() && t.pos.x == GATE_FEED_X + 1)
+        .filter(|t| {
+            t.kind.is_conveyor()
+                && t.pos.level == 0
+                && map
+                    .get_at(CellPos::at_level(t.pos.x + 2, t.pos.y, 0))
+                    .map(|e| e.kind == TileKind::DockOut)
+                    .unwrap_or(false)
+        })
         .collect();
     assert_eq!(gate_approach.len(), DEMO_GATES as usize);
     for t in &gate_approach {
@@ -734,5 +817,85 @@ fn interactive_does_not_stall_for_hours() {
         "expected flow over 2h: del={} sorted={}",
         snap.delivered,
         world.metrics.sorted
+    );
+}
+
+#[test]
+fn every_direction_resolves_to_its_sorter() {
+    // §3а.1: a blocked chute sends the parcel round its own sorter for another
+    // lap. Resolving that sorter by matching grid rows only worked when the
+    // chute sat on the sorter's row — 10 of 400 directions — and the other 390
+    // silently fell back to parking the parcel in the chute it was waiting on.
+    let mut world = SimWorld::default();
+    world.apply(SimCommand::Start {
+        map: demo_map(),
+        params: SimParams::default(),
+    });
+
+    let mut unresolved = Vec::new();
+    for dir in 0..DEMO_DIRS {
+        if world.sorter_for_dir(dir).is_none() {
+            unresolved.push(dir);
+        }
+    }
+    assert!(
+        unresolved.is_empty(),
+        "{} of {} directions have no sorter, e.g. {:?}",
+        unresolved.len(),
+        DEMO_DIRS,
+        &unresolved[..unresolved.len().min(5)]
+    );
+
+    // And it must be the island's own sorter, not just any: island i owns
+    // directions {i, i+10, ...}, so dir and dir+DEMO_SORTERS share a sorter.
+    let a = world.sorter_for_dir(0).expect("dir 0");
+    let b = world
+        .sorter_for_dir(DEMO_SORTERS as u16)
+        .expect("dir 10 is on the same island");
+    assert_eq!(a, b, "same-island directions must share a sorter");
+    let other = world.sorter_for_dir(1).expect("dir 1");
+    assert_ne!(a, other, "different islands must have different sorters");
+}
+
+
+/// Empty tare and damaged boxes take floor, and the model has to say how much.
+///
+/// "Постоянно нужно ставить и вынимать эти коробки пустые, не забывать про них
+/// — если динамически посчитаете, они очень быстро могут накопиться... зоны с
+/// выбраковкой... это может привести к большим потерям площади" (Q&A [67:25]).
+/// Both were counters before: the tare pool was capped at an arbitrary multiple
+/// of its starting size and scrap only ever incremented.
+#[test]
+fn tare_and_scrap_are_bounded_by_their_floor_space() {
+    let mut world = SimWorld::default();
+    let params = SimParams::analytics();
+    let tare_cap = params.cap_tare_store;
+    let scrap_cap = params.cap_scrap_store;
+    world.apply(SimCommand::Start { map: demo_map(), params });
+    world.apply(SimCommand::SetSpeed(Speed::Max));
+    world.step_until(3600.0 * 3.0);
+
+    let d = world.ops_diag();
+    assert!(
+        d.tare_pool <= tare_cap,
+        "empty tare {} exceeds the {} boxes the yard holds",
+        d.tare_pool,
+        tare_cap
+    );
+    assert!(
+        d.scrap_store <= scrap_cap,
+        "scrap pile {} exceeds the {} boxes the baling area holds",
+        d.scrap_store,
+        scrap_cap
+    );
+    // The baler has to actually run: a pile that only grows would sit at its cap
+    // and the bound above would pass while meaning nothing.
+    assert!(
+        world.metrics.scrap > 0,
+        "expected damaged boxes over three hours to exercise the baler"
+    );
+    assert!(
+        d.scrap_store < scrap_cap,
+        "scrap pile is pinned at {scrap_cap}: the baler is not clearing it"
     );
 }

@@ -33,6 +33,60 @@ pub struct JamOverlay {
 #[derive(Component)]
 pub struct FloorRoot;
 
+/// Which storeys the plan is showing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FloorView {
+    /// Every storey at once, upper ones fading back.
+    ///
+    /// The default, because a single floor hides the fact that there is another
+    /// one: the mezzanine holds all four hundred chutes, and a plan showing only
+    /// the ground floor looks like a hall with no sorting in it. Fading rather
+    /// than stacking flat keeps the levels apart — the eye reads the solid one
+    /// as "here" and the pale one as "above".
+    #[default]
+    All,
+    /// One storey, everything else hidden.
+    Single(i8),
+}
+
+impl FloorView {
+    /// Opacity for `level` in this view, 0 when it should not be drawn.
+    ///
+    /// Each storey up loses 45% of the one below it, so a two-level hall reads
+    /// as solid over pale and a third level would still be visible rather than
+    /// invisible.
+    pub fn alpha(self, level: i8) -> f32 {
+        match self {
+            FloorView::All => 0.55_f32.powi(level.max(0) as i32),
+            FloorView::Single(l) if l == level => 1.0,
+            FloorView::Single(_) => 0.0,
+        }
+    }
+}
+
+/// Next view in the cycle: overview, then each storey, then back.
+pub fn next_floor_view(current: FloorView, top: i8) -> FloorView {
+    match current {
+        FloorView::All => FloorView::Single(0),
+        FloorView::Single(l) if l < top => FloorView::Single(l + 1),
+        FloorView::Single(_) => FloorView::All,
+    }
+}
+
+/// What the plan is currently showing.
+#[derive(Resource, Default)]
+pub struct ViewState {
+    /// Storeys on screen. The Floor button and PageUp/PageDown cycle through
+    /// the overview and each level in turn.
+    pub floors: FloorView,
+    /// Tint every tile by its functional zone instead of drawing its sprite.
+    ///
+    /// Answers "what is this part of the hall for" directly, which a grid of
+    /// belt sprites does not — the zones are otherwise only a number in a
+    /// status line.
+    pub zones: bool,
+}
+
 #[derive(Component)]
 pub struct AnimFrame {
     /// 0 = straight, 1 = turn, 2 = tee family.
@@ -79,8 +133,9 @@ pub fn rebuild_map_visuals(
     existing: Query<Entity, With<MapTileVisual>>,
     floor_q: Query<Entity, With<FloorRoot>>,
     mode: Res<AppMode>,
+    view: Res<ViewState>,
 ) {
-    if !rebuild.needed && !map.is_changed() && !lang.is_changed() {
+    if !rebuild.needed && !map.is_changed() && !lang.is_changed() && !view.is_changed() {
         return;
     }
     // Cyrillic captions (e.g. «Тройник») need the UI font; spawning Text2d before
@@ -91,6 +146,7 @@ pub fn rebuild_map_visuals(
     }
     rebuild.needed = false;
 
+    let view = &*view;
     let floor = floor_q.iter().next();
     spawn_or_replace_floor(&mut commands, &map, floor);
 
@@ -102,13 +158,45 @@ pub fn rebuild_map_visuals(
         rebuild.highlight_errors.iter().copied().collect();
     let lang = *lang;
 
+    // One storey at a time, in the building's own coordinates.
+    //
+    // Two wrong answers were tried before this one. Drawing every storey in the
+    // same place put the mezzanine's chutes on top of the ground floor's belts —
+    // 275 cells of the demo map hold tiles on two floors — and read as conveyors
+    // passing through each other. Offsetting the storeys sideways fixed the
+    // overlap but pushed the mezzanine outside the building's own walls, which
+    // reads as the chute zone having escaped the map. A floor plan shows one
+    // floor; `view.floors` selects which, and the Floor button cycles them.
     for tile in map.0.tiles() {
+        let alpha = view.floors.alpha(tile.pos.level);
+        if alpha <= 0.0 {
+            continue;
+        }
         let (fw, fh) = tile.size.footprint();
         let (cx, cy) = tile.pos.world_center();
         let wx = cx + (fw as f32 - 1.0) * TILE_PX * 0.5;
         let wy = cy + (fh as f32 - 1.0) * TILE_PX * 0.5;
         let size = Vec2::new(fw as f32 * TILE_PX, fh as f32 * TILE_PX);
         let err = highlights.contains(&tile.node_id());
+
+        // Zone view replaces the sprites outright rather than tinting them.
+        // Belt art is detailed and reads as "a conveyor"; what the zone overlay
+        // has to answer is "what is this part of the hall for", and flat blocks
+        // of colour say that at a glance where a shaded sprite does not.
+        if view.zones {
+            let zone = crate::map::area::zone_of(tile.kind);
+            let [r, g, b] = zone_colour(zone);
+            commands.spawn((
+                MapTileVisual,
+                Sprite {
+                    color: Color::srgba(r, g, b, alpha),
+                    custom_size: Some(size * 0.96),
+                    ..default()
+                },
+                Transform::from_xyz(wx, wy, 0.0),
+            ));
+            continue;
+        }
 
         if let Some(sprite_kind) = conveyor_sprite_kind(tile.kind) {
             let rot = conveyor_rotation(tile.rot);
@@ -120,9 +208,9 @@ pub fn rebuild_map_visuals(
                         image: handle.clone(),
                         custom_size: Some(sprite_size),
                         color: if err {
-                            Color::srgb(1.0, 0.4, 0.4)
+                            Color::srgba(1.0, 0.4, 0.4, alpha)
                         } else {
-                            Color::WHITE
+                            Color::srgba(1.0, 1.0, 1.0, alpha)
                         },
                         ..default()
                     },
@@ -149,9 +237,9 @@ pub fn rebuild_map_visuals(
                         image: handle.clone(),
                         custom_size: Some(sprite_size),
                         color: if err {
-                            Color::srgb(1.0, 0.4, 0.4)
+                            Color::srgba(1.0, 0.4, 0.4, alpha)
                         } else {
-                            Color::WHITE
+                            Color::srgba(1.0, 1.0, 1.0, alpha)
                         },
                         ..default()
                     },
@@ -173,6 +261,7 @@ pub fn rebuild_map_visuals(
         if err {
             color = Color::srgb(1.0, 0.2, 0.2);
         }
+        color = color.with_alpha(alpha);
         let label = map_tile_caption(lang, tile);
 
         commands.spawn((
@@ -199,7 +288,10 @@ pub fn rebuild_map_visuals(
                 MapTileVisual,
                 Text2d::new(caption),
                 crate::assets::ui_font(&assets, font_size),
-                TextColor(Color::srgb(1.0, 1.0, 0.95)),
+                // Captions fade with their storey too, or the mezzanine's
+                // labels would sit at full strength over a floor they do not
+                // belong to.
+                TextColor(Color::srgba(1.0, 1.0, 0.95, alpha)),
                 TextLayout::new_with_justify(Justify::Center),
                 Transform::from_xyz(wx, wy, 1.5),
             ));
@@ -254,6 +346,25 @@ pub fn animate_belts(
 }
 
 /// On-screen size for conveyor art (S straight 64×32, S turn/tee 32×32).
+/// Zone colours, shared with the glTF export so the plan, the 3D model and the
+/// legend all read the same.
+fn zone_colour(zone: crate::map::area::Zone) -> [f32; 3] {
+    use crate::map::area::Zone;
+    match zone {
+        Zone::Intake => [0.20, 0.60, 0.35],
+        Zone::Induction => [0.35, 0.70, 0.85],
+        Zone::Sorting => [0.90, 0.55, 0.20],
+        Zone::Chutes => [0.85, 0.35, 0.30],
+        Zone::Packing => [0.65, 0.45, 0.75],
+        Zone::Palletizing => [0.45, 0.40, 0.80],
+        Zone::ShipBuffer => [0.30, 0.50, 0.70],
+        Zone::Dispatch => [0.25, 0.45, 0.65],
+        Zone::Nonsort => [0.80, 0.75, 0.25],
+        Zone::Transport => [0.55, 0.55, 0.58],
+        Zone::Structure => [0.30, 0.30, 0.33],
+    }
+}
+
 fn conveyor_draw_size(size: TileSize, sprite_kind: usize) -> Vec2 {
     match size {
         TileSize::S if sprite_kind == 0 => Vec2::new(TILE_PX, TILE_PX * 0.5),
@@ -269,6 +380,7 @@ pub fn sync_items(
     mode: Res<AppMode>,
     mut existing: Query<(Entity, &ItemVisual, &mut Transform, &mut Sprite)>,
     mut was_run: Local<bool>,
+    view: Res<ViewState>,
 ) {
     let running = *mode == AppMode::Run;
     if !running {
@@ -290,6 +402,13 @@ pub fn sync_items(
 
     let mut seen = std::collections::HashSet::new();
     for item in &snap.items {
+        // Parcels fade with the storey they are on (`NodeId`'s third field), so
+        // traffic upstairs reads as upstairs rather than appearing to run
+        // through the floor below.
+        let alpha = view.floors.alpha(item.node.2);
+        if alpha <= 0.0 {
+            continue;
+        }
         seen.insert(item.id);
         let color = dir_color(item.direction);
         if let Some(&e) = by_id.get(&item.id) {
@@ -297,14 +416,14 @@ pub fn sync_items(
                 tf.translation.x = item.x;
                 tf.translation.y = item.y;
                 tf.translation.z = 5.0;
-                sprite.color = color;
+                sprite.color = color.with_alpha(alpha);
             }
         } else {
             let e = commands
                 .spawn((
                     ItemVisual { id: item.id },
                     Sprite {
-                        color,
+                        color: color.with_alpha(alpha),
                         custom_size: Some(Vec2::splat(14.0)),
                         ..default()
                     },
@@ -544,3 +663,51 @@ pub fn sync_cargo_bars(
 
 #[derive(Component)]
 pub struct CargoBar;
+
+#[cfg(test)]
+mod floor_view {
+    use super::*;
+
+    /// The overview must show every storey, upper ones fainter.
+    #[test]
+    fn upper_storeys_fade_but_stay_visible() {
+        let all = FloorView::All;
+        let ground = all.alpha(0);
+        let mezz = all.alpha(1);
+        let third = all.alpha(2);
+        assert_eq!(ground, 1.0, "the ground floor is the reference, drawn solid");
+        assert!(
+            mezz < ground && mezz > 0.0,
+            "mezzanine should be faded, not hidden: {mezz}"
+        );
+        assert!(
+            third < mezz && third > 0.0,
+            "each storey up fades further but stays visible: {third} vs {mezz}"
+        );
+    }
+
+    /// A single-storey view hides the others outright.
+    #[test]
+    fn single_storey_hides_the_rest() {
+        let only_mezz = FloorView::Single(1);
+        assert_eq!(only_mezz.alpha(1), 1.0);
+        assert_eq!(only_mezz.alpha(0), 0.0, "ground floor must be hidden");
+        assert_eq!(only_mezz.alpha(2), 0.0);
+    }
+
+    /// The Floor control cycles overview → each storey → overview.
+    ///
+    /// Without the wrap the user reaches the top floor and has no way back to
+    /// the overview except restarting.
+    #[test]
+    fn the_cycle_returns_to_the_overview() {
+        let top = 1;
+        let mut v = FloorView::All;
+        v = next_floor_view(v, top);
+        assert_eq!(v, FloorView::Single(0));
+        v = next_floor_view(v, top);
+        assert_eq!(v, FloorView::Single(1));
+        v = next_floor_view(v, top);
+        assert_eq!(v, FloorView::All, "the cycle must come back round");
+    }
+}

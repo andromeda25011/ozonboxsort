@@ -46,7 +46,10 @@ pub fn editor_keyboard(
     keys: Res<ButtonInput<KeyCode>>,
     mut editor: ResMut<EditorState>,
     mut mode: ResMut<AppMode>,
-    mut map: ResMut<MapRes>,
+    // Only Ctrl+L mutates the map, and that is native-only: the browser has no
+    // file to load from.
+    #[cfg(not(target_arch = "wasm32"))] mut map: ResMut<MapRes>,
+    #[cfg(target_arch = "wasm32")] map: ResMut<MapRes>,
     mut sim: ResMut<SimRes>,
     mut params: ResMut<ParamsRes>,
     mut rebuild: ResMut<crate::view::RebuildMap>,
@@ -161,6 +164,17 @@ pub fn editor_keyboard(
         editor.status = crate::ui::i18n::status_speed(*lang, next.label());
     }
 
+    // Save/load touch the filesystem, which the browser build does not have:
+    // `maps_dir()` is the build machine's path and means nothing there. Saying
+    // so beats a confusing "load err: No such file".
+    #[cfg(target_arch = "wasm32")]
+    if keys.pressed(KeyCode::ControlLeft)
+        && (keys.just_pressed(KeyCode::KeyS) || keys.just_pressed(KeyCode::KeyL))
+    {
+        editor.status = crate::ui::i18n::status_no_filesystem(*lang);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     if keys.just_pressed(KeyCode::KeyS) && keys.pressed(KeyCode::ControlLeft) {
         let path = maps_dir().join("autosave.ron");
         match map.0.to_document().save_ron(&path) {
@@ -169,6 +183,7 @@ pub fn editor_keyboard(
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     if keys.just_pressed(KeyCode::KeyL) && keys.pressed(KeyCode::ControlLeft) {
         let path = maps_dir().join("demo.ron");
         match crate::map::MapDocument::load_ron(&path) {
@@ -256,14 +271,20 @@ pub fn editor_pointer(
         let Some(brush) = editor.brush else {
             return;
         };
-        let size = brush.default_size().max_with(editor.size);
+        // Honour the size picked in the palette. Taking `max(default, picked)`
+        // made the S entries unplaceable — a belt's default is M, so "Conv S"
+        // silently became M — while `update_ghost` used the picked size directly,
+        // so the ghost promised S and the map got M.
+        //
+        // Machines that are inherently multi-tile stay L regardless: their art
+        // and port geometry assume a 2×2 footprint.
         let size = if matches!(
             brush,
             TileKind::Sorter | TileKind::DockIn | TileKind::DockOut | TileKind::ShipBuffer
         ) {
             TileSize::L
         } else {
-            size
+            editor.size
         };
         let mut tile = Tile::new(cell, brush);
         tile.rot = editor.rot;
@@ -289,19 +310,6 @@ pub fn editor_pointer(
         map.0.clear_cell(cell);
         rebuild.needed = true;
         editor.status = crate::ui::i18n::status_erased(*lang, cell.x, cell.y);
-    }
-}
-
-trait SizeMax {
-    fn max_with(self, other: TileSize) -> TileSize;
-}
-impl SizeMax for TileSize {
-    fn max_with(self, other: TileSize) -> TileSize {
-        match (self, other) {
-            (TileSize::L, _) | (_, TileSize::L) => TileSize::L,
-            (TileSize::M, _) | (_, TileSize::M) => TileSize::M,
-            _ => TileSize::S,
-        }
     }
 }
 
@@ -385,6 +393,9 @@ pub fn update_ghost(
         });
 }
 
+/// Where maps are kept on disk. Native-only: the browser has no filesystem, and
+/// the path is the build machine's anyway.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn maps_dir() -> std::path::PathBuf {
     let mut p = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     p.push("maps");
@@ -398,7 +409,16 @@ pub fn camera_pan_zoom(
     map: Res<MapRes>,
     windows: Query<&Window>,
     mut scroll: MessageReader<bevy::input::mouse::MouseWheel>,
+    mut view: ResMut<crate::view::ViewState>,
 ) {
+    // PageUp/PageDown walk the storeys. A plan shows one floor at a time, so
+    // there has to be a way to reach the other one — and the mezzanine holds all
+    // four hundred chutes, which is most of what there is to look at.
+    let top = map.0.tiles().map(|t| t.pos.level).max().unwrap_or(0);
+    if keys.just_pressed(KeyCode::PageUp) || keys.just_pressed(KeyCode::PageDown) {
+        view.floors = crate::view::next_floor_view(view.floors, top);
+    }
+
     let Ok((mut tf, mut projection)) = camera_q.single_mut() else {
         return;
     };
@@ -415,13 +435,48 @@ pub fn camera_pan_zoom(
     let fit = (map_w / vw.max(1.0)).max(map_h / vh.max(1.0)) * 1.06;
     let max_zoom = (fit * 1.5).max(4.0);
 
-    // F (or Home) frames the entire facility — the fastest way back when zoomed
-    // into a corner of a 49×482 map.
+    // F (or Home) frames the whole floor — the fastest way back when zoomed
+    // into a corner. PageUp/PageDown change which floor that is.
     if keys.just_pressed(KeyCode::KeyF) || keys.just_pressed(KeyCode::Home) {
         tf.translation.x = map_w * 0.5;
         tf.translation.y = map_h * 0.5;
         if let Projection::Orthographic(ortho) = projection.as_mut() {
             ortho.scale = fit;
+        }
+    }
+
+    // Jump to a zone, readable. The hall is a 49x482 corridor: sorting occupies
+    // rows 3..420 and the 24 outbound gates sit past it at 425..471, so framing
+    // the whole map puts a cell at ~2 px and the gates cannot be made out at all.
+    // F1/F2/F3 fly to intake, sorting and dispatch at a zoom where tiles read.
+    let jump = if keys.just_pressed(KeyCode::F1) {
+        Some(TileKind::DockIn)
+    } else if keys.just_pressed(KeyCode::F2) {
+        Some(TileKind::Sorter)
+    } else if keys.just_pressed(KeyCode::F3) {
+        Some(TileKind::DockOut)
+    } else {
+        None
+    };
+    if let Some(kind) = jump {
+        let cells: Vec<_> = map.0.tiles().filter(|t| t.kind == kind).collect();
+        if !cells.is_empty() {
+            let (sx, sy) = cells.iter().fold((0.0f32, 0.0f32), |acc, t| {
+                let (x, y) = t.pos.world_center();
+                (acc.0 + x, acc.1 + y)
+            });
+            let n = cells.len() as f32;
+            let span_y = {
+                let ys: Vec<i32> = cells.iter().map(|t| t.pos.y).collect();
+                (ys.iter().max().unwrap() - ys.iter().min().unwrap()).max(1) as f32
+            };
+            tf.translation.x = sx / n;
+            tf.translation.y = sy / n;
+            if let Projection::Orthographic(ortho) = projection.as_mut() {
+                // Fit the zone's own vertical span, not the whole building.
+                let want = (span_y * TILE_PX * 1.3) / vh.max(1.0);
+                ortho.scale = want.clamp(0.5, max_zoom);
+            }
         }
     }
 

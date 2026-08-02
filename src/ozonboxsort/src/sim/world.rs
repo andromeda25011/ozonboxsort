@@ -5,8 +5,12 @@
 //! is identical on every target, so under WASM those entry points simply have no
 //! caller.
 
-#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
+// Reporting code: consumed by the `bench` CLI, which does not exist under
+// wasm32 — the browser build is the GUI alone. The module still compiles for
+// every target so its tests run everywhere, so on wasm it is genuinely unused
+// and says so here rather than being conditionally excluded, which would take
+// its tests out of the browser build with it.
 use super::item_gen::{
     generate_item_attrs_cdf, build_dir_cdf, roll_direction_cdf, singul_probability,
     scan_nonsort_probability, noread_probability, fall_probability, ItemAttrs, ShapeKind,
@@ -128,7 +132,12 @@ pub struct SimMetrics {
     /// Parcels accepted into direction chutes (§3а.1) — mid-flow progress.
     pub sorted: u64,
     pub dropped: u64,
+    /// Parcels that failed their *first* scan (§2.4 read rate). One per parcel:
+    /// counting every rescan attempt inflated it ~1.75x at `p_retry_success`=0.5
+    /// and made the §2.5 branch share impossible to reproduce.
     pub noread: u64,
+    /// Failed rescan attempts inside the §2.6 loop, separately from `noread`.
+    pub rescan_fail: u64,
     pub misload: u64,
     pub fall: u64,
     pub nonsort: u64,
@@ -211,6 +220,13 @@ struct NodeState {
     cargo: u32,
     /// Chute: target fill for the open KTYa (§3а.3).
     fill_target: u32,
+    /// Volume and mass of the open KTYa on this chute, m³ / kg.
+    ///
+    /// A box closes on whichever of the two runs out first (§3а.3, Q&A [37:09]),
+    /// so the parcel count it ends up holding is an outcome rather than a
+    /// target. `fill_target` stays as the nominal figure the reports quote.
+    kty_volume_m3: f32,
+    kty_mass_kg: f32,
     /// Earliest sim-time a partial (under-fill) KTYa may ship (§3а.4 soft close).
     soft_flush_at: f32,
     /// How many soft-flush deadlines already deferred (escalate to ship-any).
@@ -219,6 +235,12 @@ struct NodeState {
     /// `p_kty_dmg_sort`). Rolled once per box at open time — the spec scopes the
     /// probability to the box, not to each parcel dropped into it.
     kty_dmg_pending: bool,
+    /// Chute is currently waiting on an empty tare pool (§3а.2).
+    ///
+    /// Latched so the metric counts *events* — one per time the chute enters the
+    /// starved state — instead of once per 0.2 s retry poll, which turned a
+    /// single 60 s shortage into ~300 "events".
+    tare_starved: bool,
     /// ShipBuffer: rollcage count (pallets in `cargo`).
     rollcages: u32,
     /// ShipBuffer fallback when map has no Palletizer tile.
@@ -250,8 +272,11 @@ struct Truck {
     next_open_at: f32,
     /// Next completed inbound KTYa was damaged at unwrap (§1.3) → scrap after open.
     unwrap_dmg_kty: bool,
-    /// Next spawned parcel damaged at open (§1.5) → nonsort.
-    force_nonsort_next: bool,
+    /// Per-parcel §1.5 open damage for the KTYa currently being emptied, drawn
+    /// once when the box is opened and consumed one entry per released parcel.
+    /// A single flag could only ever mark one parcel per box, which is what made
+    /// the realised rate ~27x lower than `p_dmg_open` describes.
+    open_dmg_items: Vec<bool>,
     /// Target fill for the currently opened inbound KTYa.
     current_kty_target: u32,
     /// Outbound: preferred shipping direction (§6.2).
@@ -331,14 +356,20 @@ impl Ord for Event {
     }
 }
 
+/// Operational diagnostics for the bench report.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone, Default)]
-#[allow(dead_code)]
 pub struct OpsDiag {
     pub tare_pool: u32,
     pub pallet_pool: u32,
     pub pallet_buffer: u32,
     pub kty_stage: u32,
     pub kty_stage_cap: u32,
+    /// Damaged boxes waiting on the baler, and what the area holds.
+    pub scrap_store: u32,
+    pub scrap_store_cap: u32,
+    /// What the empty-tare yard holds.
+    pub tare_store_cap: u32,
     pub inbound_trucks: u32,
     pub inbound_cargo: u32,
     pub outbound_trucks: u32,
@@ -354,6 +385,7 @@ pub struct OpsDiag {
 /// Aggregated live state for one operation type (all nodes of a `TileKind`).
 /// `throughput` and `blocked_time` are cumulative counters; `cargo`/`queue` are
 /// instantaneous snapshots. Used by the analytics CSV export (per-operation metrics).
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct OpAgg {
     pub nodes: u32,
@@ -367,12 +399,15 @@ pub struct OpAgg {
 }
 
 /// Flow-order rank for an operation kind (intake → dispatch), for stable report order.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn op_flow_order(kind: TileKind) -> u8 {
     match kind {
         TileKind::DockIn => 0,
         TileKind::Depalletizer => 1,
         TileKind::Source => 2,
         TileKind::Singulator => 3,
+        // Sits between induction and sorting: goods ride it up to the mezzanine.
+        TileKind::Lift => 4,
         TileKind::Scanner => 4,
         TileKind::Sorter => 5,
         TileKind::Sink => 6,
@@ -384,6 +419,7 @@ pub fn op_flow_order(kind: TileKind) -> u8 {
         TileKind::ManualSort => 12,
         TileKind::ConveyorStraight
             | TileKind::ConveyorTurn
+            | TileKind::ConveyorTurnCw
             | TileKind::ConveyorTee
             | TileKind::ConveyorTeeMerge
             | TileKind::ConveyorTeeSplit => 13,
@@ -419,7 +455,30 @@ pub struct SimWorld {
     rng: SmallRng,
     sinks_by_dir: HashMap<u16, NodeId>,
     /// Logical direction 0..num_directions → physical Sink (chute).
-    dir_to_sink: HashMap<u16, NodeId>,
+    /// Logical direction → the chutes serving it.
+    ///
+    /// A direction is not "one chute": the organisers describe one *box* per
+    /// direction, with many boxes to a direction, a pallet as an averaged
+    /// direction and a gate as a macro-direction (Q&A [38:00], [65:49]). So a
+    /// heavy direction can be given a group of chutes, which is what lets the
+    /// demand distribution keep its real 80/20 shape — previously `dir_pareto`
+    /// had to be flattened to 0.65 because the hottest direction would have
+    /// drawn 22.5k items/h onto one indivisible chute.
+    dir_to_sinks: HashMap<u16, Vec<NodeId>>,
+    /// Outbound trucks that arrived while their gate was busy (§6.1).
+    ///
+    /// The gate metric the spec cares about is the *queue* of trucks, and it was
+    /// unobservable: a truck arriving at a busy gate was simply not created, its
+    /// arrival was pushed back, and `truck_queue` therefore read ~0 no matter how
+    /// overloaded dispatch was.
+    gate_waiting: HashMap<NodeId, u32>,
+    /// Chute → the sorter that feeds it (§3а.1 second lap).
+    ///
+    /// Built once from the graph, because the sorter is *upstream* of the chute
+    /// and cannot be found by coordinate: chutes sit at `line_y(i) + r` while the
+    /// island's sorter sits at `line_y(i)`, so matching on row only ever worked
+    /// for `r == 0` — 10 of 400 directions.
+    sink_to_sorter: HashMap<NodeId, NodeId>,
     /// Physical chute ids (Sink.sink_dir) in sorted order.
     chute_sinks: Vec<NodeId>,
     /// Outbound ship buffers (§3а.9).
@@ -440,6 +499,8 @@ pub struct SimWorld {
     dir_cdf_sum: f32,
     /// Empty KTYa tare available for chute opens (§3а.2).
     tare_pool: u32,
+    /// Damaged KTYa waiting to be baled (§4.3, Q&A [67:25]).
+    scrap_store: u32,
     /// Empty pallets for palletizer (§3а.8).
     pallet_pool: u32,
     /// Inbound pallets waiting depalletization.
@@ -504,7 +565,9 @@ impl Default for SimWorld {
             next_seq: 1,
             rng: SmallRng::seed_from_u64(42),
             sinks_by_dir: HashMap::new(),
-            dir_to_sink: HashMap::new(),
+            dir_to_sinks: HashMap::new(),
+            gate_waiting: HashMap::new(),
+            sink_to_sorter: HashMap::new(),
             chute_sinks: Vec::new(),
             ship_buffers: Vec::new(),
             route_next: HashMap::new(),
@@ -519,6 +582,7 @@ impl Default for SimWorld {
             dir_cdf: Vec::new(),
             dir_cdf_sum: 0.0,
             tare_pool: 0,
+            scrap_store: 0,
             pallet_pool: 0,
             pallet_buffer: 0,
             kty_stage: 0,
@@ -607,6 +671,7 @@ impl SimWorld {
         let mut ordered_tiles: Vec<&crate::map::Tile> = map.tiles().collect();
         ordered_tiles.sort_by_key(|t| (t.pos.y, t.pos.x));
 
+
         for tile in ordered_tiles.iter().copied() {
             if !tile.kind.is_traversable() {
                 continue;
@@ -668,9 +733,12 @@ impl SimWorld {
                 sink_dir: tile.sink_dir,
                 cargo: 0,
                 fill_target: 0,
+                kty_volume_m3: 0.0,
+                kty_mass_kg: 0.0,
                 soft_flush_at: 0.0,
                 soft_flush_gen: 0,
                 kty_dmg_pending: false,
+                tare_starved: false,
                 rollcages: 0,
                 ktya_acc: 0,
                 wx,
@@ -718,6 +786,7 @@ impl SimWorld {
         self.palletizer_nodes.sort_by_key(|id| (id.0, id.1));
         self.singulator_nodes.sort_by_key(|id| (id.0, id.1));
         self.build_dir_to_sink_map();
+        self.build_sink_to_sorter_map();
         self.tare_pool = self.params.init_tare_pool;
         self.pallet_pool = self.params.init_pallet_pool;
         self.pending_depart.clear();
@@ -801,32 +870,140 @@ impl SimWorld {
         self.schedule(self.time + HISTORY_INTERVAL, EventKind::SampleHistory);
     }
 
-    /// Map each logical direction to its dedicated Sink (`sink_dir` == direction).
+    /// Assign chutes to directions, giving busy directions more than one.
+    ///
+    /// Each chute names a direction in `sink_dir`, so the base assignment is one
+    /// to one. Spare chutes — and any chute whose direction is duplicated on the
+    /// map — accumulate into groups, and a parcel then picks whichever member of
+    /// its group can currently take it. That is what makes a real 80/20 demand
+    /// split workable: the top direction needs roughly ten times the chute
+    /// capacity of the median one, and no single chute can absorb that.
     fn build_dir_to_sink_map(&mut self) {
-        self.dir_to_sink.clear();
+        self.dir_to_sinks.clear();
         for &id in &self.chute_sinks {
             if let Some(n) = self.nodes.get(&id) {
-                self.dir_to_sink.insert(n.sink_dir, id);
+                self.dir_to_sinks.entry(n.sink_dir).or_default().push(id);
             }
         }
-        // Fallback band only if map has fewer sinks than directions.
+
         let n_dirs = self.params.num_directions.max(1) as usize;
-        let n_chutes = self.chute_count().max(1);
-        if self.dir_to_sink.len() < n_dirs && n_chutes > 0 {
-            for d in 0..n_dirs {
-                let d = d as u16;
-                if self.dir_to_sink.contains_key(&d) {
+        let n_chutes = self.chute_count();
+        if n_chutes == 0 {
+            return;
+        }
+
+        // Directions the map never named. Spread them over the chutes in order,
+        // so every direction has somewhere to go even on a hand-drawn map.
+        for d in 0..n_dirs {
+            let d = d as u16;
+            if self.dir_to_sinks.contains_key(&d) {
+                continue;
+            }
+            let idx = ((d as usize) * n_chutes) / n_dirs.max(1);
+            let sink = self.chute_sinks[idx.min(n_chutes - 1)];
+            self.dir_to_sinks.entry(d).or_default().push(sink);
+        }
+
+        // Share out whatever is left over by demand. A direction's weight is its
+        // Pareto rank weight, so the head of the distribution collects the spare
+        // chutes and the tail keeps its single one.
+        let assigned: usize = self.dir_to_sinks.values().map(|v| v.len()).sum();
+        if assigned >= n_chutes {
+            return;
+        }
+        let alpha = self.params.dir_pareto.max(0.01);
+        let mut spare: Vec<NodeId> = self
+            .chute_sinks
+            .iter()
+            .filter(|id| {
+                !self
+                    .dir_to_sinks
+                    .values()
+                    .any(|v| v.contains(id))
+            })
+            .copied()
+            .collect();
+        // Hottest direction first; ties broken by index so runs stay reproducible.
+        let mut order: Vec<u16> = (0..n_dirs as u16).collect();
+        order.sort_by(|a, b| {
+            let wa = (*a as f32 + 1.0).powf(-alpha);
+            let wb = (*b as f32 + 1.0).powf(-alpha);
+            wb.partial_cmp(&wa).unwrap_or(std::cmp::Ordering::Equal).then(a.cmp(b))
+        });
+        let mut i = 0;
+        while let Some(sink) = spare.pop() {
+            let dir = order[i % order.len()];
+            self.dir_to_sinks.entry(dir).or_default().push(sink);
+            i += 1;
+        }
+    }
+
+    /// Walks the graph backwards from every chute to the sorter that feeds it.
+    ///
+    /// §3а.1: when a chute is blocked the parcel takes another lap through *its*
+    /// sorter, so the sim has to know which sorter that is. Deriving it from row
+    /// coordinates only worked when the chute happened to sit on the sorter's own
+    /// row (`r == 0`), i.e. for 10 of 400 directions; the rest silently fell back
+    /// to parking the parcel in the chute's own queue, where it then occupied the
+    /// very slot it was waiting for.
+    fn build_sink_to_sorter_map(&mut self) {
+        self.sink_to_sorter.clear();
+        // Reverse adjacency, built once for all chutes.
+        let mut incoming: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+        for (from, neighbours) in &self.adj {
+            for (_, to) in neighbours {
+                incoming.entry(*to).or_default().push(*from);
+            }
+        }
+        for &sink in &self.chute_sinks {
+            let mut seen: HashSet<NodeId> = HashSet::new();
+            let mut queue: VecDeque<NodeId> = VecDeque::new();
+            seen.insert(sink);
+            queue.push_back(sink);
+            while let Some(node) = queue.pop_front() {
+                let Some(prevs) = incoming.get(&node) else {
                     continue;
+                };
+                // Sorted so the walk is deterministic across processes.
+                let mut prevs = prevs.clone();
+                prevs.sort_by_key(|n| (n.0, n.1));
+                for prev in prevs {
+                    if self.nodes.get(&prev).map(|n| n.kind) == Some(TileKind::Sorter) {
+                        self.sink_to_sorter.insert(sink, prev);
+                        queue.clear();
+                        break;
+                    }
+                    if seen.insert(prev) {
+                        queue.push_back(prev);
+                    }
                 }
-                let idx = ((d as usize) * n_chutes) / n_dirs.max(1);
-                let sink = self.chute_sinks[idx.min(n_chutes - 1)];
-                self.dir_to_sink.insert(d, sink);
+                if self.sink_to_sorter.contains_key(&sink) {
+                    break;
+                }
             }
         }
     }
 
+    /// A chute for `dir` — one that can take a parcel now, if the group has one.
+    ///
+    /// With several chutes to a direction the choice matters: picking a full one
+    /// while a sibling stands empty would send the parcel round the sorter for
+    /// no reason. Falls back to the first member so callers that only need
+    /// *some* chute for the direction (routing, reporting) still get an answer.
     pub fn sink_for_dir(&self, dir: u16) -> Option<NodeId> {
-        self.dir_to_sink.get(&dir).copied().or_else(|| {
+        if let Some(group) = self.dir_to_sinks.get(&dir) {
+            if let Some(open) = group
+                .iter()
+                .copied()
+                .find(|s| self.can_accept_parcel_at_chute(*s))
+            {
+                return Some(open);
+            }
+            if let Some(first) = group.first().copied() {
+                return Some(first);
+            }
+        }
+        None.or_else(|| {
             if self.chute_sinks.is_empty() {
                 None
             } else {
@@ -885,6 +1062,7 @@ impl SimWorld {
     }
 
     /// Advance until `target_time` with no soft event cap (tests / headless CLI).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn step_until(&mut self, target_time: f32) {
         // Keep draining until the clock reaches the target. A single budget slice
         // can be exhausted by retry storms; looping avoids a stalled sim clock.
@@ -909,6 +1087,7 @@ impl SimWorld {
 
     /// Per-operation-kind aggregate of live node state, sorted in flow order.
     /// Feeds the analytics CSV (per-operation throughput / blocked-time / occupancy).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn op_stats(&self) -> Vec<(TileKind, OpAgg)> {
         let mut by_kind: HashMap<TileKind, OpAgg> = HashMap::new();
         for n in self.nodes.values() {
@@ -937,6 +1116,7 @@ impl SimWorld {
     }
 
     /// Lightweight ops counters for CLI / HUD diagnostics.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn ops_diag(&self) -> OpsDiag {
         let inbound_cargo: u32 = self
             .trucks
@@ -981,6 +1161,9 @@ impl SimWorld {
             pallet_buffer: self.pallet_buffer,
             kty_stage: self.kty_stage,
             kty_stage_cap: self.kty_stage_parcel_cap(),
+            scrap_store: self.scrap_store,
+            scrap_store_cap: self.params.cap_scrap_store,
+            tare_store_cap: self.params.cap_tare_store,
             inbound_trucks,
             inbound_cargo,
             outbound_trucks,
@@ -1141,11 +1324,18 @@ impl SimWorld {
             self.erector_next_fail_at =
                 self.erector_down_until + SimParams::sample_exp(self.params.mtbf_erector, &mut self.rng);
         }
-        let tare_cap = self.params.init_tare_pool.saturating_mul(2).max(self.params.init_tare_pool);
-        if self.time >= self.erector_down_until && self.tare_pool < tare_cap {
+        // Empty tare occupies floor, so the erectors stop when the store is
+        // full rather than making boxes into thin air (Q&A [67:25]). The cap is
+        // the yard's own capacity now, not a multiple of the starting pool.
+        if self.time >= self.erector_down_until && self.tare_pool < self.params.cap_tare_store {
             self.tare_pool = self.tare_pool.saturating_add(1);
             self.metrics.erector_made += 1;
         }
+        // The baler works the damaged pile down at its own rate. Without it the
+        // pile is a number that only grows; with it the floor it needs is
+        // bounded and visible.
+        let baled = (self.params.scrap_bale_per_h * dt / 3600.0).round() as u32;
+        self.scrap_store = self.scrap_store.saturating_sub(baled.max(1));
         self.schedule(self.time + dt, EventKind::ErectorTick);
     }
 
@@ -1273,7 +1463,7 @@ impl SimWorld {
             items_since_open: 0,
             next_open_at: 0.0,
             unwrap_dmg_kty: false,
-            force_nonsort_next: false,
+            open_dmg_items: Vec::new(),
             current_kty_target: 0,
             target_dir: 0,
             wx: 0.0,
@@ -1379,10 +1569,10 @@ impl SimWorld {
                 // §1.3 unwrap before first KTY of the pallet.
                 t.next_open_at = self.time + self.params.t_unwrap.max(0.05);
                 self.metrics.waste_units = self.metrics.waste_units.saturating_add(1);
-                if self.rng.gen::<f32>() < self.params.p_dmg_unwrap {
-                    t.unwrap_dmg_kty = true;
-                    self.metrics.dmg_unwrap += 1;
-                }
+                // §1.3 damage is rolled per KTYa, not here — see the per-box roll
+                // in the release path below. Rolling once per pallet under-counted
+                // it ~20x (185 pallets/h against 3 700 boxes/h) and a single bool
+                // could not have marked more than one box on the pallet anyway.
                 self.schedule(
                     self.time + 0.1,
                     EventKind::TruckInRelease { truck: truck_id },
@@ -1400,10 +1590,22 @@ impl SimWorld {
             .unwrap_or(false);
         if starting_kty {
             let target = self.params.sample_items_per_ktya_in(&mut self.rng);
-            let dmg = self.rng.gen::<f32>() < self.params.p_dmg_open;
+            // §1.3: the unwrap blade can damage the box itself — one roll per KTYa.
+            let unwrap_dmg = self.rng.gen::<f32>() < self.params.p_dmg_unwrap;
+            // §1.5: the opening blade can nick the contents. The spec scopes this
+            // to a *parcel*, so roll it for each item this box will release rather
+            // than once for the box: at 27 items per KTYa a per-box roll produced
+            // ~3.7 damaged parcels/h against the ~100/h the parameter describes.
+            let dmg_items: Vec<bool> = (0..target)
+                .map(|_| self.rng.gen::<f32>() < self.params.p_dmg_open)
+                .collect();
+            if unwrap_dmg {
+                self.metrics.dmg_unwrap += 1;
+            }
             if let Some(t) = self.trucks.get_mut(&truck_id) {
                 t.current_kty_target = target;
-                t.force_nonsort_next = dmg;
+                t.unwrap_dmg_kty = unwrap_dmg;
+                t.open_dmg_items = dmg_items;
             }
         }
 
@@ -1412,8 +1614,8 @@ impl SimWorld {
             self.kty_stage = self.kty_stage.saturating_add(1);
             let force_ns = self
                 .trucks
-                .get(&truck_id)
-                .map(|t| t.force_nonsort_next)
+                .get_mut(&truck_id)
+                .and_then(|t| t.open_dmg_items.pop())
                 .unwrap_or(false);
             if force_ns {
                 let mut added = false;
@@ -1426,9 +1628,6 @@ impl SimWorld {
                 self.metrics.dmg_open += 1;
                 if added {
                     self.metrics.nonsort += 1;
-                }
-                if let Some(t) = self.trucks.get_mut(&truck_id) {
-                    t.force_nonsort_next = false;
                 }
             }
         }
@@ -1498,8 +1697,15 @@ impl SimWorld {
         }
         if classified_scrap {
             self.metrics.scrap += 1;
-        } else {
+            self.scrap_store = self.scrap_store.saturating_add(1);
+        } else if self.tare_pool < self.params.cap_tare_store {
             self.tare_pool = self.tare_pool.saturating_add(1);
+        } else {
+            // Sound, but there is nowhere to stand it: the yard is full. A box
+            // with no floor goes to the baler like any other, which is the cost
+            // of undersizing the store rather than a number that grows past it.
+            self.metrics.scrap += 1;
+            self.scrap_store = self.scrap_store.saturating_add(1);
         }
     }
 
@@ -1513,11 +1719,18 @@ impl SimWorld {
             if truck.phase != TruckPhase::Departing {
                 let cargo_left = truck.cargo;
                 if cargo_left > 0 {
-                    // Keep unloading — do not return tare for an in-progress KTYa yet.
-                    self.schedule(
-                        self.time + 0.001,
-                        EventKind::TruckInRelease { truck: truck_id },
-                    );
+                    // Still unloading: come back later and check again. Do NOT
+                    // start another release chain here.
+                    //
+                    // `on_truck_in_release` is self-sustaining — every path
+                    // schedules exactly one successor — so kicking off a second
+                    // one adds a parallel unloading pipeline that never merges
+                    // back. This fires on every truck by design (serial release
+                    // takes ~53 min against a 40 min `t_unload`), so a fresh
+                    // chain was being added every second: measured intake climbed
+                    // 7 100 → 25 000 items/h over 35 min instead of settling, and
+                    // it bypassed the `cap_kty_stage` / `belt_soft_cap` throttles
+                    // those chains individually respect.
                     self.schedule(
                         self.time + 1.0,
                         EventKind::TruckInDepart { truck: truck_id },
@@ -1585,12 +1798,20 @@ impl SimWorld {
             return;
         }
         if self.truck_at_dock(gate).is_some() {
+            // Gate busy: the truck waits rather than vanishing. Counting it is
+            // the whole point of §6.1 — dispatch is the predicted bottleneck
+            // (rho ~ 103%), and a queue that can never form hides exactly that.
+            *self.gate_waiting.entry(gate).or_insert(0) += 1;
             let jitter = self.rng.gen_range(0.8..1.2);
             self.schedule(
                 self.time + self.params.arr_truck_out * jitter * 0.25,
                 EventKind::TruckOutArrive { gate },
             );
             return;
+        }
+        // A slot opened up: this arrival consumes one waiting truck, if any.
+        if let Some(waiting) = self.gate_waiting.get_mut(&gate) {
+            *waiting = waiting.saturating_sub(1);
         }
 
         let id = self.next_truck_id;
@@ -1618,7 +1839,7 @@ impl SimWorld {
             items_since_open: 0,
             next_open_at: 0.0,
             unwrap_dmg_kty: false,
-            force_nonsort_next: false,
+            open_dmg_items: Vec::new(),
             current_kty_target: 0,
             target_dir,
             wx: 0.0,
@@ -1900,6 +2121,29 @@ impl SimWorld {
 
         let next = self.pick_next(node_id, head);
         let Some(next_id) = next else {
+            // No hop offered. That means either the parcel genuinely has nowhere
+            // to go, or its route is real but currently full and the router
+            // declined to send it somewhere useless. Only the first is a reason
+            // to discard it: dropping a parcel because the sorter ahead was busy
+            // for a moment would be a silent loss of goods.
+            if self.has_outbound_route(node_id, head) {
+                if let Some(n) = self.nodes.get_mut(&node_id) {
+                    n.jammed = true;
+                    n.blocked_time += 0.25;
+                    // Rotate so a sibling with a free branch is not starved.
+                    if let Some(id) = n.queue.pop_front() {
+                        n.queue.push_back(id);
+                    }
+                }
+                let blocked_for = self
+                    .nodes
+                    .get(&node_id)
+                    .map(|n| n.blocked_time)
+                    .unwrap_or(0.0);
+                let wait = (0.75 + blocked_for * 0.35).clamp(0.75, 6.0);
+                self.schedule(self.time + wait, EventKind::TryDepart { node: node_id });
+                return;
+            }
             self.drop_item(head, "no outbound route");
             if let Some(n) = self.nodes.get_mut(&node_id) {
                 n.queue.pop_front();
@@ -2027,7 +2271,7 @@ impl SimWorld {
                             it.rescan_at = None;
                             note = Some(format!("t={:.2} rescan ok", self.time));
                         } else {
-                            self.metrics.noread += 1;
+                            self.metrics.rescan_fail += 1;
                             it.attrs.retry_count = it.attrs.retry_count.saturating_add(1);
                             if it.attrs.retry_count >= self.params.n_retry {
                                 it.attrs.is_nonsort = true;
@@ -2397,7 +2641,7 @@ impl SimWorld {
         if let Some(goal) = self.sink_for_dir(dir) {
             if self.can_accept_parcel_at_chute(goal) {
                 if let Some(next) = self.next_toward_free(from, goal) {
-                    return Some(next);
+                    return self.hop_unless_stuck(next);
                 }
                 for n in neighbors {
                     if *n == goal {
@@ -2406,7 +2650,7 @@ impl SimWorld {
                 }
             } else if let Some(sorter) = self.sorter_for_dir(dir) {
                 if let Some(next) = self.next_toward_free(from, sorter) {
-                    return Some(next);
+                    return self.hop_unless_stuck(next);
                 }
                 for n in neighbors {
                     if self.nodes.get(n).map(|ns| ns.kind) == Some(TileKind::Sorter) {
@@ -2499,10 +2743,13 @@ impl SimWorld {
         scanner: NodeId,
         neighbors: &[NodeId],
     ) -> Option<NodeId> {
-        let exit = NodeId(scanner.0 + 1, scanner.1);
-        let loop_ne = NodeId(scanner.0 + 1, scanner.1 - 1);
-        let loop_nw = NodeId(scanner.0 - 1, scanner.1 - 1);
-        let approach = NodeId(scanner.0 - 1, scanner.1);
+        // The recirculation loop is a local detour around one scanner, so it
+        // stays on that scanner's storey.
+        let lvl = scanner.2;
+        let exit = NodeId(scanner.0 + 1, scanner.1, lvl);
+        let loop_ne = NodeId(scanner.0 + 1, scanner.1 - 1, lvl);
+        let loop_nw = NodeId(scanner.0 - 1, scanner.1 - 1, lvl);
+        let approach = NodeId(scanner.0 - 1, scanner.1, lvl);
 
         if from == scanner {
             if neighbors.contains(&exit) {
@@ -2642,8 +2889,13 @@ impl SimWorld {
                 .get(&sink)
                 .map(|n| n.cargo == 0 && self.tare_pool == 0)
                 .unwrap_or(false);
-            if tare_blocked {
-                self.metrics.tare_empty += 1;
+            if let Some(n) = self.nodes.get_mut(&sink) {
+                if tare_blocked && !n.tare_starved {
+                    n.tare_starved = true;
+                    self.metrics.tare_empty += 1;
+                } else if !tare_blocked {
+                    n.tare_starved = false;
+                }
             }
             // §3а.1 second lap: no reverse conveyor from sink — bounce to island sorter.
             let dir = self
@@ -2680,13 +2932,19 @@ impl SimWorld {
                 .unwrap_or(false);
         if dmg_now {
             if self.tare_pool == 0 {
-                self.metrics.tare_empty += 1;
+                if let Some(n) = self.nodes.get_mut(&sink) {
+                    if !n.tare_starved {
+                        n.tare_starved = true;
+                        self.metrics.tare_empty += 1;
+                    }
+                }
                 self.requeue_at(item, sink, true);
                 self.schedule(self.time + 0.2, EventKind::TryDepart { node: sink });
                 return;
             }
             self.tare_pool = self.tare_pool.saturating_sub(1);
             self.metrics.scrap += 1;
+            self.scrap_store = self.scrap_store.saturating_add(1);
             let fill = self
                 .params
                 .sample_dist_fill(&mut self.rng)
@@ -2713,7 +2971,12 @@ impl SimWorld {
             .unwrap_or(true);
         if open_new {
             if self.tare_pool == 0 {
-                self.metrics.tare_empty += 1;
+                if let Some(n) = self.nodes.get_mut(&sink) {
+                    if !n.tare_starved {
+                        n.tare_starved = true;
+                        self.metrics.tare_empty += 1;
+                    }
+                }
                 self.requeue_at(item, sink, true);
                 self.schedule(self.time + 0.2, EventKind::TryDepart { node: sink });
                 return;
@@ -2736,6 +2999,9 @@ impl SimWorld {
                 return;
             }
             self.tare_pool = self.tare_pool.saturating_sub(1);
+            if let Some(n) = self.nodes.get_mut(&sink) {
+                n.tare_starved = false;
+            }
             let fill = self.params.sample_dist_fill(&mut self.rng).max(1);
             let soft = self.params.soft_chute_flush_seconds();
             // §3а.3 damage roll: once per box, at open time.
@@ -2752,13 +3018,30 @@ impl SimWorld {
             }
         }
 
+        let (vol, mass) = self
+            .items
+            .get(&item)
+            .map(|it| (it.attrs.volume_m3, it.attrs.mass_kg))
+            .unwrap_or((0.0, 0.0));
         self.finish_item(item);
         self.metrics.sorted += 1;
+        let params = self.params.clone();
         let ready = {
             let n = self.nodes.get_mut(&sink).unwrap();
             n.cargo = n.cargo.saturating_add(1);
+            n.kty_volume_m3 += vol;
+            n.kty_mass_kg += mass;
             n.throughput += 1;
-            n.fill_target > 0 && n.cargo >= n.fill_target
+            // Closed when the box physically has no room left, or when the
+            // nominal count is reached — whichever comes first. The volume test
+            // is the real one; `fill_target` remains as an upper guard so a run
+            // of tiny goods cannot pack a box indefinitely.
+            //
+            // The room test lives in `SimParams` so the calibration test and the
+            // simulation ask the same question — they had a copy each, and two
+            // copies of one rule drift apart.
+            params.ktya_is_full(n.kty_volume_m3, n.kty_mass_kg)
+                || (n.fill_target > 0 && n.cargo >= n.fill_target)
         };
         // §3а.4: pickup reaction starts when KTYa is full; chute stays blocked until then.
         if ready {
@@ -2951,6 +3234,12 @@ impl SimWorld {
             n.fill_target = 0;
             n.soft_flush_at = 0.0;
             n.soft_flush_gen = 0;
+            // The box left with its contents, so the volume and mass it was
+            // holding leave with it. Anything still on the chute belongs to the
+            // next box, which is why this is a reset and not a subtraction:
+            // partial flushes take whatever was accumulated.
+            n.kty_volume_m3 = 0.0;
+            n.kty_mass_kg = 0.0;
             // Box is gone; the next one rolls its own §3а.3 damage.
             n.kty_dmg_pending = false;
         }
@@ -2971,6 +3260,11 @@ impl SimWorld {
             is_nonsort: false,
             bad_barcode: false,
             retry_count: 0,
+            // A KTYa is an aggregate: its volume and mass live on the node that
+            // filled it, not on these placeholder attributes.
+            mass_kg: 0.0,
+            volume_m3: 0.0,
+            high_value: false,
         };
         let item = Item {
             id,
@@ -3128,6 +3422,19 @@ impl SimWorld {
         self.flush_palletizer_cargo(node, cargo)
     }
 
+    /// Where a finished pallet lands when it leaves `node`.
+    ///
+    /// One definition for both the capacity check and the spawn. They used to
+    /// disagree — the check preferred the ship buffer, the spawn preferred the
+    /// east neighbour — so `cap_ship_buffer` (§3а.9) was enforced against a node
+    /// the pallet never reached, and the belt cell that actually received it grew
+    /// an unbounded queue with no backpressure at all.
+    fn pallet_spawn_cell(&self, node: NodeId) -> NodeId {
+        self.east_neighbor(node)
+            .or_else(|| self.ship_buffers.first().copied())
+            .unwrap_or(node)
+    }
+
     fn flush_palletizer_cargo(&mut self, node: NodeId, ktya: u32) -> bool {
         if ktya == 0 {
             return false;
@@ -3156,12 +3463,7 @@ impl SimWorld {
             }
             return false;
         }
-        let spawn_at = self
-            .ship_buffers
-            .first()
-            .copied()
-            .or_else(|| self.east_neighbor(node))
-            .unwrap_or(node);
+        let spawn_at = self.pallet_spawn_cell(node);
         let dest_blocked = self
             .nodes
             .get(&spawn_at)
@@ -3216,10 +3518,7 @@ impl SimWorld {
         direction: u16,
         items: u32,
     ) {
-        let spawn_at = self
-            .east_neighbor(node)
-            .or_else(|| self.ship_buffers.first().copied())
-            .unwrap_or(node);
+        let spawn_at = self.pallet_spawn_cell(node);
         let id = self.next_item_id;
         self.next_item_id += 1;
         let item = Item {
@@ -3232,6 +3531,9 @@ impl SimWorld {
                 is_nonsort: false,
                 bad_barcode: false,
                 retry_count: 0,
+                mass_kg: 0.0,
+                volume_m3: 0.0,
+                high_value: false,
             },
             node: spawn_at,
             progress: 0.0,
@@ -3252,6 +3554,12 @@ impl SimWorld {
         self.items.insert(id, item);
         if let Some(n) = self.nodes.get_mut(&spawn_at) {
             n.queue.push_back(id);
+            // Keep the cell's jam flag honest. The caller
+            // (`flush_palletizer_cargo`) already refuses to spawn into a full
+            // cell, so this only records the state the queue is now in — but
+            // without it the belt reported "free" while holding a pallet.
+            let occ = n.queue.len() as u32 + u32::from(n.serving.is_some());
+            n.jammed = occ >= n.capacity;
         }
         self.schedule(self.time + 0.001, EventKind::TryDepart { node: spawn_at });
     }
@@ -3316,8 +3624,27 @@ impl SimWorld {
 
     fn accept_ktya_at_ship(&mut self, item: u64, node: NodeId, items: u32, sealed: bool) {
         // Seals present → unsealed KTYa must not skip sealing into the ship buffer.
+        //
+        // Send it back to a sealer rather than re-queueing here. `requeue_at`
+        // with `clear_served` re-serves the buffer, which lands right back in
+        // this branch — a livelock burning ~20 events/s forever. Reachable
+        // whenever a sealer is down (`mtbf_sealer`), because the KTYa routing
+        // fallback accepts ShipBuffer as a next hop regardless of seal state.
         if !sealed && !self.seal_nodes.is_empty() {
-            self.requeue_at(item, node, true);
+            let seal = self
+                .nearest_machine(node, &self.seal_nodes.clone())
+                .or_else(|| self.seal_nodes.first().copied());
+            match seal {
+                Some(seal) if seal != node => {
+                    self.teleport_parcel(item, node, Some(seal), false);
+                }
+                // No reachable sealer at all: hold without re-serving, and let the
+                // periodic depart sweep retry once the line is back.
+                _ => {
+                    self.requeue_at(item, node, false);
+                    self.schedule(self.time + 1.0, EventKind::TryDepart { node });
+                }
+            }
             return;
         }
         // No second §3а.6 reseal roll here. A KTYa is born with
@@ -3484,7 +3811,7 @@ impl SimWorld {
             .first()
             .copied()
             .or_else(|| self.manual_sort_node())
-            .unwrap_or(NodeId(0, 0));
+            .unwrap_or(NodeId(0, 0, 0));
         let id = self.next_item_id;
         self.next_item_id += 1;
         let roll = Item {
@@ -3497,6 +3824,9 @@ impl SimWorld {
                 is_nonsort: true,
                 bad_barcode: false,
                 retry_count: 0,
+                mass_kg: 0.0,
+                volume_m3: 0.0,
+                high_value: false,
             },
             node: spawn_at,
             progress: 0.0,
@@ -3568,6 +3898,130 @@ impl SimWorld {
 
     fn node_slot_full(&self, n: &NodeState) -> bool {
         self.node_effective_occ(n) >= n.capacity
+    }
+
+    /// Puts a bare parcel bound for `dir` on `node`. Tests only.
+    #[cfg(test)]
+    fn spawn_probe_parcel(&mut self, node: NodeId, dir: u16) -> u64 {
+        let id = self.next_item_id;
+        self.next_item_id += 1;
+        let attrs = ItemAttrs {
+            shape: ShapeKind::Korobka,
+            direction: dir,
+            max_side_mm: 200.0,
+            is_nonsort: false,
+            bad_barcode: false,
+            retry_count: 0,
+            // A KTYa is an aggregate: its volume and mass live on the node that
+            // filled it, not on these placeholder attributes.
+            mass_kg: 0.0,
+            volume_m3: 0.0,
+            high_value: false,
+        };
+        self.items.insert(
+            id,
+            Item {
+                id,
+                payload: Payload::Parcel,
+                attrs,
+                node,
+                progress: 0.0,
+                hop_start: self.time,
+                hop_duration: 0.0,
+                from: None,
+                to: None,
+                state: ItemState::Queued,
+                served_at: None,
+                pending_rescan: false,
+                rescan_at: None,
+                passed_manual: false,
+                is_misload: false,
+                released_kty_stage: false,
+                lap_hold: false,
+                log: Vec::new(),
+            },
+        );
+        self.nodes.get_mut(&node).unwrap().queue.push_back(id);
+        id
+    }
+
+    /// The offered hop, or `None` when taking it would only bounce.
+    ///
+    /// `next_toward_free` hands back its first choice even when that node is
+    /// full — it means "nothing better", not "this will work". Usually setting
+    /// off anyway is right: `on_try_depart` re-checks the destination, parks the
+    /// parcel and lets the queue drain, and refusing to move there instead
+    /// throttles the whole belt (measured: 32321 -> 8709 sorted/h).
+    ///
+    /// The exception is a parcel standing directly next to its own goal. Then
+    /// every neighbour is further from the goal than the parcel already is, so
+    /// the detour search in `next_toward_free` finds nothing and returns the
+    /// full goal itself; the parcel hops, is refused, falls back to the tee
+    /// behind and comes straight round again. That is the orbit — two parcels
+    /// shuttling between the tees either side of the scanner with the sorter one
+    /// cell away — and the bouncing hid it from the jam machinery, because every
+    /// bounce was a *successful* hop that reset `blocked_time`.
+    fn hop_unless_stuck(&self, next: NodeId) -> Option<NodeId> {
+        let full = self
+            .nodes
+            .get(&next)
+            .map(|n| n.down || self.node_slot_full(n))
+            .unwrap_or(false);
+        if !full {
+            return Some(next);
+        }
+        // The next cell is full. Setting off anyway is normally right: by the
+        // time the parcel arrives the queue has usually moved, and declining
+        // every full hop throttles the whole belt (measured: 32321 -> 8709
+        // sorted/h when a full next cell always meant waiting).
+        //
+        // It is wrong when this cell is the parcel's only way forward. Then the
+        // hop is refused on arrival, the parcel drops back to the tee behind and
+        // comes round again — two parcels circling the tees either side of the
+        // scanner while the sorter they want sits one cell away. The bouncing
+        // also hid the jam from `on_try_depart`, every bounce being a
+        // *successful* hop that reset `blocked_time`, so `jam_drain_goal` never
+        // saw the two seconds it needs to break the deadlock.
+        // Machines are the cells that refuse: a sorter or a chute admits a
+        // parcel only when it has room, so hopping onto a full one is always a
+        // wasted trip that ends back where it started. Belt cells are different
+        // — a parcel may ride onto one that is momentarily full, because the
+        // queue there drains as it travels.
+        let refuses_on_arrival = self
+            .nodes
+            .get(&next)
+            .map(|n| !n.kind.is_conveyor())
+            .unwrap_or(false);
+        (!refuses_on_arrival).then_some(next)
+    }
+
+    /// Whether `item` has anywhere to go from `node`, ignoring how busy it is.
+    ///
+    /// Separates "this parcel is stranded" from "the way ahead is full right
+    /// now", which look identical to the router — both make it return no hop —
+    /// but mean opposite things: the first is a broken map, the second is
+    /// ordinary congestion that clears on its own.
+    fn has_outbound_route(&mut self, node: NodeId, item: u64) -> bool {
+        if self.adj.get(&node).map(|v| v.is_empty()).unwrap_or(true) {
+            return false;
+        }
+        let Some(it) = self.items.get(&item) else {
+            return false;
+        };
+        match it.payload {
+            // A parcel is only really stranded if neither its chute nor its
+            // sorter is reachable from here.
+            Payload::Parcel => {
+                let dir = it.attrs.direction;
+                let chute = self.sink_for_dir(dir);
+                let sorter = self.sorter_for_dir(dir);
+                [chute, sorter].into_iter().flatten().any(|goal| {
+                    goal == node || self.next_toward(node, goal).is_some()
+                })
+            }
+            // Everything else just needs somewhere onward to exist.
+            _ => true,
+        }
     }
 
     fn reserve_inbound(&mut self, node: NodeId) {
@@ -3653,6 +4107,10 @@ impl SimWorld {
                 best = Some((occ, *n));
             }
         }
+        // Returning a full `primary` is deliberate: `on_try_depart` re-checks
+        // the destination and parks the parcel, so this is "no better option"
+        // rather than a promise the hop will happen. The caller decides whether
+        // waiting is preferable — see `adjacent_and_full`.
         best.map(|(_, n)| n).or(Some(primary))
     }
 
@@ -3722,13 +4180,11 @@ impl SimWorld {
         true
     }
 
-    fn sorter_for_dir(&self, dir: u16) -> Option<NodeId> {
+    /// The sorter feeding `dir`'s chute — public for tests, which pin that every
+    /// direction resolves (§3а.1 needs it for the blocked-chute second lap).
+    pub fn sorter_for_dir(&self, dir: u16) -> Option<NodeId> {
         let sink = self.sink_for_dir(dir)?;
-        let sy = sink.1;
-        self.nodes
-            .values()
-            .find(|n| n.kind == TileKind::Sorter && n.id.1 == sy)
-            .map(|n| n.id)
+        self.sink_to_sorter.get(&sink).copied()
     }
 
     fn east_neighbor(&self, node: NodeId) -> Option<NodeId> {
@@ -3907,11 +4363,20 @@ impl SimWorld {
             .map(|t| t.id)
     }
 
+    /// Outbound trucks waiting for a gate (§6.1).
+    ///
+    /// Two populations: those on the approach (a 1.5 s phase, so nearly always
+    /// zero) and those that arrived to a busy gate and are being held. Only the
+    /// second one reflects dispatch being overloaded, which is the metric the
+    /// spec names as the system-level indicator.
     fn count_outbound_queue(&self) -> u32 {
-        self.trucks
+        let approaching = self
+            .trucks
             .values()
             .filter(|t| t.kind == TruckKind::Outbound && t.phase == TruckPhase::Approaching)
-            .count() as u32
+            .count() as u32;
+        let waiting: u32 = self.gate_waiting.values().sum();
+        approaching + waiting
     }
 
     fn gate_stats(&self) -> (u32, u32) {
@@ -3952,7 +4417,7 @@ impl SimWorld {
     }
 
     /// Live item counts grouped by the tile kind they currently sit on (tests / CLI).
-    #[cfg(test)]
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn live_items_by_kind(&self) -> Vec<(TileKind, usize)> {
         let mut map: HashMap<TileKind, usize> = HashMap::new();
         for it in self.items.values() {
@@ -4218,5 +4683,54 @@ impl SimWorld {
             gate_total,
             live_items: live as u32,
         }
+    }
+}
+
+#[cfg(test)]
+mod orbit_regression {
+    use super::*;
+
+    /// A parcel next to a full sorter used to be handed the sorter anyway,
+    /// bounce off it, fall back to the tee behind and come round again —
+    /// circling the scan line forever instead of waiting its turn.
+    #[test]
+    fn parcel_next_to_full_sorter_waits_instead_of_bouncing() {
+        let mut w = SimWorld::default();
+        w.apply(SimCommand::Start {
+            map: crate::map::demo_map(),
+            params: SimParams::analytics(),
+        });
+
+        // Find an island: its sorter, and the tee immediately west of it.
+        let sorter = w
+            .nodes
+            .values()
+            .find(|n| n.kind == TileKind::Sorter)
+            .map(|n| n.id)
+            .expect("demo map has sorters");
+        let tee = NodeId(sorter.0 - 1, sorter.1, sorter.2);
+        assert!(w.nodes.contains_key(&tee), "tee west of sorter exists");
+
+        // Fill the sorter to capacity.
+        let cap = w.nodes.get(&sorter).unwrap().capacity;
+        for _ in 0..cap {
+            w.nodes.get_mut(&sorter).unwrap().queue.push_back(u64::MAX);
+        }
+        assert!(w.node_slot_full(w.nodes.get(&sorter).unwrap()));
+
+        // A parcel on the tee, bound for a chute this sorter serves.
+        let dir = w
+            .nodes
+            .values()
+            .find(|n| n.kind == TileKind::Sink && w.sink_to_sorter.get(&n.id) == Some(&sorter))
+            .map(|n| n.sink_dir)
+            .expect("sorter serves at least one chute");
+        let item = w.spawn_probe_parcel(tee, dir);
+
+        // The router must decline rather than send it into the full sorter or
+        // off to an arbitrary neighbour.
+        let hop = w.pick_next(tee, item);
+        assert_ne!(hop, Some(sorter), "must not hop into a full sorter");
+        assert_eq!(hop, None, "must wait, not wander: got {hop:?}");
     }
 }

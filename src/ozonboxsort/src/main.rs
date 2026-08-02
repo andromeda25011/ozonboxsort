@@ -104,6 +104,11 @@ fn run_gui() {
         .add_plugins(libobj::PreviewOverlayPlugin)
         .insert_resource(ClearColor(ui::theme::BG_APP))
         .insert_resource(ui::PreviewRequest::default())
+        // Registered with the other app resources, not inside the UI plugin:
+        // `camera_pan_zoom` reads it and runs whether or not the HUD has been
+        // built, so a resource created only by the UI panicked on the first
+        // frame with "Resource does not exist".
+        .insert_resource(view::ViewState::default())
         .insert_resource(AppMode::Build)
         .insert_resource(ui::Lang::Ru)
         .insert_resource(EditorState::default())
@@ -199,6 +204,13 @@ fn setup_camera(mut commands: Commands, map: Res<MapRes>, windows: Query<&Window
 
     commands.spawn((
         Camera2d,
+        // Pin the HUD to this camera. Bevy routes UI to the camera carrying
+        // `IsDefaultUiCamera`, or failing that to the one with the highest
+        // `order` — and the 3D preview overlay spawns at `order: 1`. Without the
+        // marker, arming the preview moved the entire HUD onto that camera and
+        // into its small corner viewport, which is what made the controls
+        // unusable the moment the button was pressed.
+        bevy::ui::IsDefaultUiCamera,
         Projection::Orthographic(OrthographicProjection {
             scale,
             ..OrthographicProjection::default_2d()
@@ -214,14 +226,23 @@ fn sim_tick(time: Res<Time>, mut sim: ResMut<SimRes>, mut snap: ResMut<SnapCache
     snap.0 = sim.0.snapshot();
 }
 
-/// Refreshes the shipped `maps/demo.ron` so the file on disk stays in sync with
-/// the layout code. No-op under WASM, which has no filesystem to write to.
+/// Writes `maps/demo.ron` if it is not there, so a fresh checkout has a map to
+/// open. No-op under WASM, which has no filesystem to write to.
+///
+/// It used to rewrite the file on every launch despite the name, which left the
+/// working tree dirty after simply running the GUI and made `git pull` refuse to
+/// merge. The file is generated from `demo_map()` and kept in the repository so
+/// the layout is readable without a build; `cargo test` regenerates it
+/// deliberately (`write_demo_ron_file`), and that is the one place that should.
 fn save_demo_map_if_missing(map: Res<MapRes>) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let dir = build::maps_dir();
-        let _ = std::fs::create_dir_all(&dir);
         let path = dir.join("demo.ron");
+        if path.exists() {
+            return;
+        }
+        let _ = std::fs::create_dir_all(&dir);
         if let Err(e) = map.0.to_document().save_ron(&path) {
             eprintln!("demo map save: {e}");
         }

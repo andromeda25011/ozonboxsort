@@ -7,5 +7,6 @@ src/libobj/target
 .DS_Store
 gui_err.txt
 gui_out.txt
-# Browser bundle produced by web/build.sh (wasm + generated glue + copied assets).
-web/dist/
+# The browser bundle (web/dist/) is committed rather than ignored, so the demo
+# can be deployed without a working wasm toolchain. Rebuild it with web/build.sh
+# or web/build.ps1; do not hand-edit anything in there, it is all generated.

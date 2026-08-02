@@ -51,6 +51,8 @@ pub enum LocKey {
     ActionDirUp,
     ActionLang,
     ActionPreview,
+    ActionZones,
+    ActionFloor,
     FooterHint,
 }
 
@@ -86,13 +88,17 @@ pub fn t(lang: Lang, key: LocKey) -> &'static str {
         (Lang::En, LocKey::ActionDirUp) => "Dir +",
         (Lang::Ru, LocKey::ActionLang) => "Язык",
         (Lang::En, LocKey::ActionLang) => "Lang",
+        (Lang::Ru, LocKey::ActionFloor) => "Этаж",
+        (Lang::En, LocKey::ActionFloor) => "Floor",
+        (Lang::Ru, LocKey::ActionZones) => "Зоны",
+        (Lang::En, LocKey::ActionZones) => "Zones",
         (Lang::Ru, LocKey::ActionPreview) => "3D товар",
         (Lang::En, LocKey::ActionPreview) => "3D item",
         (Lang::Ru, LocKey::FooterHint) => {
-            "ЛКМ поставить · ПКМ стереть · R поворот · [ ] направл. · Колёсико зум · F вся карта · WASD/стрелки панорама · Пробел пауза · Tab скорость · , . спавн · − = направления"
+            "ЛКМ поставить · ПКМ стереть · R поворот · [ ] направл. · Колёсико зум · F вся карта · F1 приёмка F2 сортировка F3 ворота · WASD/стрелки панорама · Пробел пауза · Tab скорость · , . спавн · − = направления"
         }
         (Lang::En, LocKey::FooterHint) => {
-            "LMB place · RMB erase · R rotate · [ ] dir · Wheel zoom · F fit map · WASD/arrows pan · Space pause · Tab speed · , . spawn · − = directions"
+            "LMB place · RMB erase · R rotate · [ ] dir · Wheel zoom · F fit map · F1 intake F2 sorting F3 gates · WASD/arrows pan · Space pause · Tab speed · , . spawn · − = directions"
         }
     }
 }
@@ -194,6 +200,109 @@ pub fn status_preview_on(lang: Lang) -> String {
     }
 }
 
+/// Service / welfare floor the layout needs, against the free space it has.
+pub fn status_zones(
+    lang: Lang,
+    needed_m2: f32,
+    free_m2: f32,
+    breakdown: &[(crate::map::area::ServiceArea, f32)],
+) -> String {
+    // Name the areas rather than only their total: "1707 m²" says nothing about
+    // whether the staff rooms were counted, and these are exactly the zones the
+    // organisers listed one by one.
+    let detail = breakdown
+        .iter()
+        .map(|(z, m2)| format!("{} {m2:.0}", service_area_label(lang, *z)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let _ = &detail;
+    let fits = needed_m2 <= free_m2;
+    match lang {
+        Lang::Ru if fits => format!(
+            "Служебные зоны: {needed_m2:.0} м² из {free_m2:.0} м² свободных — {detail}"
+        ),
+        Lang::Ru => format!(
+            "Служебные зоны: {needed_m2:.0} м² не помещаются в {free_m2:.0} м² свободных — залу не хватает площади"
+        ),
+        Lang::En if fits => format!(
+            "Service areas: {needed_m2:.0} m² of {free_m2:.0} m² free — {detail}"
+        ),
+        Lang::En => format!(
+            "Service areas: {needed_m2:.0} m² do not fit in {free_m2:.0} m² free — the hall is short of floor"
+        ),
+    }
+}
+
+/// Short name of a service area, for the status line.
+pub fn service_area_label(lang: Lang, area: crate::map::area::ServiceArea) -> &'static str {
+    use crate::map::area::ServiceArea as A;
+    match (lang, area) {
+        (Lang::Ru, A::EquipmentService) => "обслуживание",
+        (Lang::Ru, A::StaffRooms) => "персонал",
+        (Lang::Ru, A::Staging) => "промхранение",
+        (Lang::Ru, A::ScrapBaling) => "пресс",
+        (Lang::Ru, A::TareStore) => "склад тары",
+        (Lang::En, A::EquipmentService) => "service",
+        (Lang::En, A::StaffRooms) => "staff",
+        (Lang::En, A::Staging) => "staging",
+        (Lang::En, A::ScrapBaling) => "baling",
+        (Lang::En, A::TareStore) => "tare",
+    }
+}
+
+/// Save/load attempted in the browser, which has no filesystem.
+#[cfg(target_arch = "wasm32")]
+pub fn status_no_filesystem(lang: Lang) -> String {
+    match lang {
+        Lang::Ru => "Сохранение и загрузка недоступны в браузере — карта строится кодом".into(),
+        Lang::En => "Save and load need a filesystem; in the browser the map is built in code".into(),
+    }
+}
+
+/// Storey switched, with the keyboard shortcut named so it is discoverable.
+pub fn status_floor(lang: Lang, floors: crate::view::FloorView) -> String {
+    use crate::view::FloorView;
+    match (lang, floors) {
+        (Lang::Ru, FloorView::All) => {
+            "Все этажи: верхние показаны полупрозрачными. «Этаж» или PageUp — по одному".into()
+        }
+        (Lang::Ru, f) => format!(
+            "Показан {} — «Этаж» или PageUp для следующего",
+            floor_label(lang, f)
+        ),
+        (Lang::En, FloorView::All) => {
+            "All floors, upper ones faded. Floor or PageUp steps through them one at a time".into()
+        }
+        (Lang::En, f) => format!(
+            "Showing {} — Floor or PageUp for the next",
+            floor_label(lang, f)
+        ),
+    }
+}
+
+/// Which storey the plan is showing.
+pub fn floor_label(lang: Lang, floors: crate::view::FloorView) -> String {
+    use crate::view::FloorView;
+    match (lang, floors) {
+        (Lang::Ru, FloorView::All) => "все этажи".into(),
+        (Lang::Ru, FloorView::Single(0)) => "1 этаж".into(),
+        (Lang::Ru, FloorView::Single(1)) => "мезонин".into(),
+        (Lang::Ru, FloorView::Single(n)) => format!("уровень {n}"),
+        (Lang::En, FloorView::All) => "all floors".into(),
+        (Lang::En, FloorView::Single(0)) => "ground".into(),
+        (Lang::En, FloorView::Single(1)) => "mezzanine".into(),
+        (Lang::En, FloorView::Single(n)) => format!("level {n}"),
+    }
+}
+
+/// Zone overlay switched off.
+pub fn status_zones_off(lang: Lang) -> String {
+    match lang {
+        Lang::Ru => "Зоны выключены — обычный вид компоновки".into(),
+        Lang::En => "Zone overlay off — normal layout view".into(),
+    }
+}
+
 pub fn status_preview_off(lang: Lang) -> String {
     match lang {
         Lang::Ru => "3D-режим выключен".into(),
@@ -233,10 +342,14 @@ pub fn tile_label(lang: Lang, kind: crate::map::TileKind) -> &'static str {
         (_, Floor) => "Floor",
         (Lang::Ru, Wall) => "Стена",
         (Lang::En, Wall) => "Wall",
+        (Lang::Ru, Lift) => "Подъёмник",
+        (Lang::En, Lift) => "Lift",
         (Lang::Ru, ConveyorStraight) => "Конв",
         (Lang::En, ConveyorStraight) => "Conv",
         (Lang::Ru, ConveyorTurn) => "Поворот",
         (Lang::En, ConveyorTurn) => "Turn",
+        (Lang::Ru, ConveyorTurnCw) => "Поворот CW",
+        (Lang::En, ConveyorTurnCw) => "Turn CW",
         (Lang::Ru, ConveyorTee) => "Тройник",
         (Lang::En, ConveyorTee) => "Tee",
         (Lang::Ru, ConveyorTeeMerge) => "T-слияние",

@@ -92,6 +92,11 @@ pub fn conveyor_sprite_kind(kind: TileKind) -> Option<usize> {
     match kind {
         TileKind::ConveyorStraight => Some(KIND_STRAIGHT),
         TileKind::ConveyorTurn => Some(KIND_TURN),
+        // No clockwise corner art exists. Reusing the CCW sheet — flipped or not
+        // — drew the belt bending the wrong way, which reads as a mistake on the
+        // map. Falling through to the placeholder colour is honest: the tile is
+        // real and carries flow, the picture for it simply has not been drawn.
+        TileKind::ConveyorTurnCw => None,
         _ => None,
     }
 }
@@ -115,6 +120,8 @@ pub fn placeholder_color(kind: TileKind) -> Color {
     match kind {
         TileKind::Floor => Color::srgb(0.45, 0.45, 0.48),
         TileKind::Wall => Color::srgb(0.22, 0.22, 0.25),
+        // Vertical link between storeys — distinct from any belt colour.
+        TileKind::Lift => Color::srgb(0.55, 0.40, 0.85),
         TileKind::Source => Color::srgb(0.2, 0.75, 0.35),
         TileKind::Sink => Color::srgb(0.85, 0.35, 0.25),
         TileKind::Scanner => Color::srgb(0.9, 0.8, 0.2),
@@ -130,6 +137,7 @@ pub fn placeholder_color(kind: TileKind) -> Color {
         TileKind::DockOut => Color::srgb(0.7, 0.3, 0.35),
         TileKind::ConveyorStraight => Color::srgb(0.5, 0.5, 0.55),
         TileKind::ConveyorTurn => Color::srgb(0.55, 0.5, 0.35),
+        TileKind::ConveyorTurnCw => Color::srgb(0.5, 0.55, 0.4),
         TileKind::ConveyorTee => Color::srgb(0.42, 0.58, 0.52),
         TileKind::ConveyorTeeMerge => Color::srgb(0.35, 0.55, 0.48),
         TileKind::ConveyorTeeSplit => Color::srgb(0.48, 0.55, 0.35),

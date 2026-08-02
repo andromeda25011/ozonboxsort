@@ -19,7 +19,7 @@ use bevy::camera::visibility::RenderLayers;
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 
-use crate::tovar::{Face, Tovar};
+use crate::tovar::{Face, Tovar, FACE_TURN_ANGLE};
 
 /// Цвет фона превью; он же — цвет тумана вдали, чтобы край подиума
 /// растворялся в фоне, а не обрывался кромкой. Тот же, что в демо.
@@ -41,6 +41,20 @@ pub struct PreviewOptions {
     pub show_caption: bool,
     /// Цвет фона.
     pub backdrop: Color,
+    /// Угол кадра для встроенного превью ([`spawn_preview_overlay`]).
+    /// Отдельному окну ([`Tovar::preview`]) не нужен.
+    pub corner: PreviewCorner,
+    /// Отступ от края кадра, доля высоты. Увеличьте, чтобы разойтись с
+    /// собственными панелями приложения.
+    pub margin: f32,
+    /// Доиграть поворот на одну грань ([`FACE_TURN_ANGLE`]) за указанное
+    /// время в секундах, начав с положения «на грань назад».
+    ///
+    /// Нужно, когда превью показывает не товар вообще, а конкретное событие —
+    /// переворот для повторного сканирования. Товар, довёрнутый до конечной
+    /// позы ещё при спавне, показывает результат, но не сам переворот: на
+    /// экране он просто стоит уже перевёрнутым. `None` — обычная витрина.
+    pub face_turn_secs: Option<f32>,
 }
 
 impl Default for PreviewOptions {
@@ -50,6 +64,9 @@ impl Default for PreviewOptions {
             turn_speed: PREVIEW_TURN_SPEED,
             show_caption: true,
             backdrop: PREVIEW_BACKDROP,
+            corner: PreviewCorner::default(),
+            margin: 0.015,
+            face_turn_secs: None,
         }
     }
 }
@@ -99,7 +116,7 @@ pub fn run_preview<T: Tovar + Send + Sync + 'static>(tovar: T, options: PreviewO
         .insert_resource(PreviewSubjectSlot(Some(tovar)))
         .insert_resource(PreviewConfig(options))
         .add_systems(Startup, setup::<T>)
-        .add_systems(Update, turntable)
+        .add_systems(Update, (turntable, play_face_turn))
         .run();
 }
 
@@ -238,15 +255,29 @@ fn setup<T: Tovar + Send + Sync + 'static>(
     // В отличие от `spawn`, товар НЕ становится компонентом сущности —
     // физика в превью не нужна, и в сцене нет ни пола, ни плагина, который
     // стал бы его двигать.
-    let root = commands
-        .spawn((
-            Transform::from_rotation(rest),
-            Visibility::default(),
-            PreviewSubject {
-                turn_speed: options.turn_speed,
-            },
-        ))
-        .id();
+    // Показ переворота начинается с позы «на грань назад»: товар доворачивается
+    // до `rest` уже на глазах у зрителя. Иначе он появился бы в конечной позе, и
+    // от переворота осталось бы только его завершённое состояние.
+    let start = match options.face_turn_secs {
+        Some(_) => Quat::from_rotation_y(-FACE_TURN_ANGLE) * rest,
+        None => rest,
+    };
+    let mut root_cmd = commands.spawn((
+        Transform::from_rotation(start),
+        Visibility::default(),
+        PreviewSubject {
+            turn_speed: options.turn_speed,
+        },
+    ));
+    if let Some(secs) = options.face_turn_secs {
+        if secs > 0.0 {
+            root_cmd.insert(FaceTurnAnim {
+                left: FACE_TURN_ANGLE,
+                speed: FACE_TURN_ANGLE / secs,
+            });
+        }
+    }
+    let root = root_cmd.id();
     tovar.spawn_visual(root, &mut commands, &mut meshes, &mut materials);
 
     if options.show_caption {
@@ -291,7 +322,7 @@ impl Plugin for PreviewOverlayPlugin {
         // поверх основной сцены.
         app.add_systems(
             Update,
-            (fit_preview_viewport, apply_preview_layer, turntable)
+            (fit_preview_viewport, apply_preview_layer, turntable, play_face_turn)
                 .chain()
                 .after(PreviewSpawnSet),
         );
@@ -364,7 +395,7 @@ pub fn spawn_preview_overlay(
         // Сам прямоугольник (`Camera::viewport`) выставляет система
         // `fit_preview_viewport`: размер кадра на момент спавна ещё не
         // обязан быть известен — и меняется при ресайзе.
-        PreviewViewport(viewport),
+        PreviewViewport(viewport, options.corner, options.margin),
         Transform::from_xyz(
             distance * 0.62,
             distance * CAMERA_ELEVATION_FACTOR,
@@ -507,9 +538,27 @@ pub fn despawn_preview_overlay(
     removed
 }
 
-/// Доля окна, которую занимает картинка встроенного превью.
+/// Угол кадра, в котором показывается встроенное превью.
+///
+/// Нужен потому, что у host-приложения свой HUD: непрозрачное превью,
+/// поставленное поверх панели с кнопками, физически перекрывает управление.
+/// Куда именно его убрать — знает приложение, а не библиотека.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PreviewCorner {
+    TopLeft,
+    #[default]
+    TopRight,
+    BottomLeft,
+    BottomRight,
+    /// По центру кадра. Для показа, который важнее HUD в момент показа:
+    /// приложение само отвечает за то, чтобы такое превью не висело
+    /// постоянно, иначе оно перекроет управление.
+    Center,
+}
+
+/// Доля окна под картинку превью, её угол и доля-поле от края.
 #[derive(Component)]
-struct PreviewViewport(Vec2);
+struct PreviewViewport(Vec2, PreviewCorner, f32);
 
 /// Подгоняет прямоугольник превью-камеры под текущий размер окна.
 ///
@@ -531,8 +580,11 @@ fn fit_preview_viewport(mut cameras: Query<(&mut Camera, &PreviewViewport)>) {
         }
 
         // Поле — доля от кадра, а не фиксированные пиксели: так отступ
-        // выглядит одинаково и на HiDPI, и на обычном экране.
-        let margin = (size.y as f32 * 0.015) as u32;
+        // выглядит одинаково и на HiDPI, и на обычном экране. Приложение может
+        // увеличить его, чтобы обойти собственные панели: превью непрозрачно и
+        // рисуется поверх всего, поэтому всё, что оно накрывает, перестаёт
+        // нажиматься.
+        let margin = (size.y as f32 * fraction.2.max(0.0)) as u32;
 
         // Размер картинки ограничен кадром за вычетом полей: иначе на узком
         // окне прямоугольник вылез бы за край, и камера не нарисовала бы
@@ -541,10 +593,20 @@ fn fit_preview_viewport(mut cameras: Query<(&mut Camera, &PreviewViewport)>) {
         let want = (size.as_vec2() * fraction.0).as_uvec2();
         let physical = want.min(max).max(UVec2::ONE);
 
-        // Правый верхний угол с отступом от края. Перезапись каждый кадр
+        // Выбранный угол с отступом от края. Перезапись каждый кадр
         // безобидна: значения те же, пока не изменился размер кадра.
         // (`Viewport` не реализует `PartialEq`, сравнивать его нечем.)
-        let position = UVec2::new(size.x.saturating_sub(physical.x + margin), margin);
+        let far_x = size.x.saturating_sub(physical.x + margin);
+        let far_y = size.y.saturating_sub(physical.y + margin);
+        let position = match fraction.1 {
+            PreviewCorner::TopLeft => UVec2::new(margin, margin),
+            PreviewCorner::TopRight => UVec2::new(far_x, margin),
+            PreviewCorner::BottomLeft => UVec2::new(margin, far_y),
+            PreviewCorner::BottomRight => UVec2::new(far_x, far_y),
+            // По центру поле не участвует: оно задаёт отступ от края, а у
+            // центрированного кадра края нет.
+            PreviewCorner::Center => (size.saturating_sub(physical)) / 2,
+        };
         camera.viewport = Some(bevy::camera::Viewport {
             physical_position: position,
             physical_size: physical,
@@ -600,9 +662,39 @@ fn face_area(face: &Face) -> f32 {
 
 /// Медленно поворачивает товар вокруг мировой вертикали, чтобы за один
 /// оборот показать все его грани и наклейку.
-fn turntable(time: Res<Time>, mut query: Query<(&mut Transform, &PreviewSubject)>) {
+fn turntable(time: Res<Time>, mut query: Query<(&mut Transform, &PreviewSubject), Without<FaceTurnAnim>>) {
     for (mut transform, subject) in &mut query {
         transform.rotate_y(subject.turn_speed * time.delta_secs());
+    }
+}
+
+/// Проигрываемый поворот на грань: сколько осталось довернуть и за какое время.
+///
+/// Пока он есть, витринное вращение ([`turntable`]) для этого товара
+/// отключено — иначе поворот на грань смешался бы с постоянной каруселью и
+/// перестал читаться как отдельное движение.
+#[derive(Component)]
+struct FaceTurnAnim {
+    /// Оставшийся угол, рад.
+    left: f32,
+    /// Угловая скорость, рад/с.
+    speed: f32,
+}
+
+/// Доворачивает товар на одну грань и снимает с себя пометку.
+fn play_face_turn(
+    time: Res<Time>,
+    mut commands: Commands,
+    mut query: Query<(Entity, &mut Transform, &mut FaceTurnAnim)>,
+) {
+    for (entity, mut transform, mut anim) in &mut query {
+        let step = (anim.speed * time.delta_secs()).min(anim.left);
+        transform.rotate_y(step);
+        anim.left -= step;
+        if anim.left <= f32::EPSILON {
+            // Дальше товар подхватит обычная витрина.
+            commands.entity(entity).remove::<FaceTurnAnim>();
+        }
     }
 }
 

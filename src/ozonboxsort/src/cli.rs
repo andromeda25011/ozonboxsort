@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use crate::map::{demo_map, validate_map, AreaReport, Map, MapDocument, TileKind};
+use crate::map::area::AreaReport;
+use crate::map::{demo_map, validate_map, Map, MapDocument, TileKind};
 use crate::sim::{
     CalendarDuration, OpAgg, SimCalendar, SimCommand, SimMetrics, SimParams, SimWorld, Speed,
 };
@@ -64,6 +65,8 @@ pub struct BenchArgs {
     pub csv: Option<PathBuf>,
     /// If set, write the final JSON summary object to this file.
     pub json_out: Option<PathBuf>,
+    /// If set, write the layout as a glTF 2.0 model and exit.
+    pub gltf_out: Option<PathBuf>,
 }
 
 impl Default for BenchArgs {
@@ -89,6 +92,7 @@ impl Default for BenchArgs {
             verbose: false,
             csv: None,
             json_out: None,
+            gltf_out: None,
         }
     }
 }
@@ -126,6 +130,8 @@ OTHER:
                     aggregated at 1min / 1h / 12h / 24h intervals
   --json            Print final report as one JSON object (stdout)
   --json-out <PATH> Write the final JSON summary object to a file
+  --gltf <PATH>     Write the layout as a glTF 2.0 model and exit (open in
+                    Blender / three.js / any model viewer)
   --quiet           No progress lines (final report only)
   --verbose         Extra ops diagnostics each progress tick
 
@@ -214,6 +220,9 @@ fn parse_bench(args: &[String]) -> Result<BenchArgs, String> {
             }
             "--map" => {
                 out.map_path = Some(PathBuf::from(next_str(args, &mut i, a)?));
+            }
+            "--gltf" => {
+                out.gltf_out = Some(PathBuf::from(next_str(args, &mut i, a)?));
             }
             "--params" => {
                 out.params_path = Some(PathBuf::from(next_str(args, &mut i, a)?));
@@ -495,9 +504,29 @@ pub fn run_bench(mut args: BenchArgs) -> Result<(), String> {
         return Ok(());
     }
 
+    // --gltf: write the layout as a 3D model and exit. Independent of any run,
+    // so it does not wait for a simulation it does not use.
+    if let Some(path) = &args.gltf_out {
+        let map = load_map(args.map_path.as_ref())?;
+        let doc = crate::map::gltf::export_gltf(&map);
+        std::fs::write(path, doc).map_err(|e| format!("write {}: {e}", path.display()))?;
+        println!(
+            "glTF ({} tiles, {}x{} cells) written to {}",
+            map.tiles().count(),
+            map.bounds.width,
+            map.bounds.height,
+            path.display()
+        );
+        return Ok(());
+    }
+
     let map = load_map(args.map_path.as_ref())?;
     let map_name = map.name.clone();
     let area = AreaReport::compute(&map);
+    // Equipment inventory and its cost do not depend on the run, so they are
+    // taken before the map moves into the world.
+    let econ_breakdown = crate::map::economics::Economics::equipment_breakdown(&map);
+    let econ_map = map.clone();
     let report = validate_map(&map);
     if !report.ok {
         let errs = report
@@ -685,6 +714,14 @@ pub fn run_bench(mut args: BenchArgs) -> Result<(), String> {
         Some(p) => format!("{:?}", p.display().to_string()),
         None => "null".to_string(),
     };
+    // Economics belongs in the machine-readable output too: the text report is
+    // for reading, but scripts and the dashboard consume the JSON, and a figure
+    // that exists in only one of them is a figure that will drift.
+    let econ_json = crate::map::economics::Economics::from_map(
+        &econ_map,
+        rate(d_sorted, measure_h) as f32,
+        params.n_manual_workers + 20,
+    );
     let json = format!(
             "{{\
 \"map\":{map_name:?},\
@@ -729,7 +766,17 @@ pub fn run_bench(mut args: BenchArgs) -> Result<(), String> {
 \"free_m2\":{:.0},\
 \"area_utilization_pct\":{:.1},\
 \"width_m\":{},\
-\"height_m\":{}\
+\"height_m\":{},\
+\"capex_mrub\":{:.0},\
+\"equipment_mrub\":{:.0},\
+\"building_mrub\":{:.0},\
+\"opex_mrub_year\":{:.0},\
+\"cost_per_parcel_rub\":{:.3},\
+\"manual_cost_per_parcel_rub\":{:.3},\
+\"headcount\":{},\
+\"manual_headcount\":{},\
+\"payback_years\":{:.1},\
+\"parcels_per_year\":{:.0}\
 }}",
             args.scale.label(),
             args.seed,
@@ -772,6 +819,16 @@ pub fn run_bench(mut args: BenchArgs) -> Result<(), String> {
             area.utilization() * 100.0,
             area.width_cells,
             area.height_cells,
+            econ_json.capex_mrub(),
+            econ_json.equipment_mrub,
+            econ_json.building_mrub,
+            econ_json.opex_mrub_year(),
+            econ_json.cost_per_parcel_rub,
+            econ_json.manual_cost_per_parcel_rub,
+            econ_json.headcount,
+            econ_json.manual_headcount,
+            econ_json.payback_years,
+            econ_json.parcels_per_year,
         );
     if let Some(p) = &args.json_out {
         std::fs::write(p, &json).map_err(|e| format!("write {}: {e}", p.display()))?;
@@ -810,20 +867,54 @@ pub fn run_bench(mut args: BenchArgs) -> Result<(), String> {
             "quality        noread={} misload={} fall={} nonsort={} scrap={}",
             end.m.noread, end.m.misload, end.m.fall, end.m.nonsort, end.m.scrap
         );
+        // §1.3 / §1.5 ask for these explicitly ("фактическая доля повреждений",
+        // "доля повреждений содержимого") and they were counted but never shown.
+        println!(
+            "damage         unwrap={} (KTYa, §1.3)  open={} (parcels, §1.5)  seal_fail={} (§3а.6)",
+            end.m.dmg_unwrap, end.m.dmg_open, end.m.seal_fail
+        );
         println!(
             "trucks         in={} out={}  queue_end={}  live_end={}  jammed={}",
             end.m.trucks_in_done, end.m.trucks_out_done, end.truck_q, end.live, end.jammed
         );
         let d = world.ops_diag();
         println!(
-            "ops            tare={} kty_stage={}/{} in_trucks={} cargo_left={} conv_down={}",
+            // `pal_buf` gates unloading: a full pallet buffer stops inbound
+            // trucks releasing, which looks like starvation everywhere upstream
+            // while the hall itself sits empty. Without it on this line that
+            // failure mode is invisible.
+            "ops            tare={}/{} scrap_pile={}/{} kty_stage={}/{} pal_pool={} pal_buf={}/{} trucks in={} out={} cargo_left={} conv_down={}",
             d.tare_pool,
+            d.tare_store_cap,
+            d.scrap_store,
+            d.scrap_store_cap,
             d.kty_stage,
             d.kty_stage_cap,
+            // The pallet pool (§5) and the trucks loading at the gates were the
+            // two quantities `OpsDiag` carried that nothing ever printed.
+            d.pallet_pool,
+            d.pallet_buffer,
+            params.cap_pallet_buffer,
             d.inbound_trucks,
+            d.outbound_trucks,
             d.inbound_cargo,
             d.conv_down
         );
+        // Where live items actually sit: the fastest way to see which node a jam
+        // is banking up behind.
+        {
+            let mut by_kind = world.live_items_by_kind();
+            by_kind.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+            let top: Vec<String> = by_kind
+                .iter()
+                .take(6)
+                .filter(|(_, n)| *n > 0)
+                .map(|(k, n)| format!("{}={}", k.label(), n))
+                .collect();
+            if !top.is_empty() {
+                println!("live by node   {}", top.join("  "));
+            }
+        }
         println!();
         println!(
             "facility area  envelope {:.0} m²  ({}×{} m)  ·  {}",
@@ -909,6 +1000,75 @@ pub fn run_bench(mut args: BenchArgs) -> Result<(), String> {
             "  dropped      {:>10.0} /h",
             rate(d_dropped, measure_h)
         );
+
+        // §Economics (Q&A [17:38], [28:37]): what the facility costs to build
+        // and run, and what that makes one parcel cost to handle. Equipment is
+        // counted from the map, so the figures move with the layout rather than
+        // being maintained by hand beside it.
+        let econ = crate::map::economics::Economics::from_map(
+            &econ_map,
+            r_sorted as f32,
+            params.n_manual_workers + 20,
+        );
+        println!();
+        println!(
+            "economics      capex {:.0} M₽ (equipment {:.0} + building {:.0})  ·  opex {:.0} M₽/yr",
+            econ.capex_mrub(),
+            econ.equipment_mrub,
+            econ.building_mrub,
+            econ.opex_mrub_year()
+        );
+        println!(
+            "               {:.2} ₽/parcel automated  vs  {:.2} ₽/parcel by hand  ·  staff {} vs {}  ·  payback {:.1} yr",
+            econ.cost_per_parcel_rub,
+            econ.manual_cost_per_parcel_rub,
+            econ.headcount,
+            econ.manual_headcount,
+            econ.payback_years
+        );
+        // Sizing: how many sorters the target actually needs once availability
+        // is honest. Ten was enough only while 4-5% of the stream was written
+        // off as inbound nonsort and planned service was ignored (Q&A [42:09]);
+        // the figure belongs in the report rather than in a test.
+        {
+            let installed = econ_map
+                .tiles()
+                .filter(|t| t.kind == TileKind::Sorter)
+                .count();
+            let required = params.sorters_required();
+            println!(
+                "sizing         sorters {installed} installed vs {required} required  ·  availability {:.1}% (MTBF/MTTR {:.1}%, planned service {:.1}%)",
+                params.sorter_availability() * 100.0,
+                params.sorter_uptime_fraction() * 100.0,
+                params.planned_service_fraction * 100.0
+            );
+        }
+
+        // Service floor the organisers asked to see accounted for (Q&A [09:33],
+        // [47:39]). Not tiles — a maintenance clearance is the absence of one —
+        // so it is reported against free space rather than added to the zone
+        // table, where it would count the same square metre twice.
+        {
+            use crate::map::area::service_areas;
+            let machines = econ_map.tiles().filter(|t| t.kind.is_machine()).count();
+            let areas = service_areas(
+                machines,
+                params.n_manual_workers + 20,
+                params.cap_tare_store,
+                params.cap_scrap_store,
+            );
+            let total: f32 = areas.iter().map(|(_, m2)| *m2).sum();
+            println!(
+                "service areas  {total:.0} m² of {:.0} m² free",
+                area.free_m2
+            );
+            for (zone, m2) in &areas {
+                println!("                 {:<30} {:>7.0} m²", zone.label(), m2);
+            }
+        }
+        for (kind, count, cost) in econ_breakdown.iter().take(5) {
+            println!("                 {:<12} x{:<5} {:>7.0} M₽", kind.label(), count, cost);
+        }
     }
 
     if let Some(path) = &args.csv {

@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>ozonboxsort — сортировочный центр</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: #14161c;
+    color: #d6d9e0;
+    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+    overflow: hidden;
+  }
+  /* `fit_canvas_to_parent` makes Bevy track the parent's size, so the canvas
+     fills the page and follows window resizes. `touch-action: none` keeps the
+     browser from stealing drags as scroll/zoom gestures — the editor pans and
+     zooms with them. */
+  #ozonboxsort-canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+    outline: none;
+    touch-action: none;
+  }
+  #boot {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    text-align: center;
+    padding: 24px;
+  }
+  #boot h1 { font-size: 18px; font-weight: 600; margin: 0; }
+  #boot p { margin: 0; color: #8d94a3; max-width: 46ch; }
+  #boot .hint { font-size: 12px; color: #6b7180; }
+  #boot.hidden { display: none; }
+  .err { color: #ff8a7a; white-space: pre-wrap; text-align: left; }
+</style>
+</head>
+<body>
+<!-- Bevy binds to this canvas by id (see WindowPlugin under wasm32). Without it
+     Bevy appends an unstyled canvas of its own at the end of <body>. -->
+<canvas id="ozonboxsort-canvas"></canvas>
+
+<div id="boot">
+  <h1>ozonboxsort</h1>
+  <p id="boot-msg">Загрузка модели сортировочного центра…</p>
+  <p class="hint">Первая загрузка тянет ~10 МБ — это нормально для Bevy.</p>
+</div>
+
+<script type="module">
+  const boot = document.getElementById('boot');
+  const msg = document.getElementById('boot-msg');
+
+  // WebGPU is preferred by Bevy 0.17; WebGL2 is the fallback. If neither is
+  // present there is no point loading ~30 MB of wasm just to fail in the
+  // renderer, so check first and say so plainly.
+  const hasWebGPU = 'gpu' in navigator;
+  const hasWebGL2 = (() => {
+    try {
+      return !!document.createElement('canvas').getContext('webgl2');
+    } catch (_) {
+      return false;
+    }
+  })();
+
+  if (!hasWebGPU && !hasWebGL2) {
+    msg.className = 'err';
+    msg.textContent =
+      'Браузер не поддерживает ни WebGPU, ни WebGL2 — отрисовать сцену нечем.\n' +
+      'Помогает свежий Chrome/Edge или Firefox с включённым WebGL2.';
+  } else {
+    try {
+      const init = (await import('./ozonboxsort.js')).default;
+      await init();
+      // Bevy took over: drop the splash so the canvas is unobstructed.
+      boot.classList.add('hidden');
+    } catch (e) {
+      // Bevy's winit shim throws a control-flow exception on startup by design;
+      // it is not a failure and must not be shown as one.
+      if (String(e).includes('Using exceptions for control flow')) {
+        boot.classList.add('hidden');
+      } else {
+        msg.className = 'err';
+        msg.textContent = 'Не удалось запустить сборку:\n' + e;
+        throw e;
+      }
+    }
+  }
+</script>
+</body>
+</html>

@@ -6,8 +6,12 @@
 //! zone breakdown by formula. The `analytical_scheme_matches_map` test keeps the two
 //! in exact agreement, so the facility-area claim is cross-checked analytics ↔ simulation.
 
-#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
+// Reporting code: consumed by the `bench` CLI, which does not exist under
+// wasm32 — the browser build is the GUI alone. The module still compiles for
+// every target so its tests run everywhere, so on wasm it is genuinely unused
+// and says so here rather than being conditionally excluded, which would take
+// its tests out of the browser build with it.
 use crate::map::area::{Zone, CELL_M2};
 use crate::map::demo::{DEMO_DIRS_PER_SORTER, DEMO_GATES, DEMO_SORTERS};
 
@@ -28,6 +32,16 @@ pub struct AreaScheme {
     pub line_y0: i32,
     /// Building width in cells (`W`, fixed layout columns).
     pub width: i32,
+    /// Column the island lifts rise in.
+    pub mezz_lift_x: i32,
+    /// Column of the outbound spine.
+    pub spine_x: i32,
+}
+
+/// West edge of island `i`'s chute block on the mezzanine.
+fn mezz_block_x0(island: i32) -> i32 {
+    crate::map::demo::SCAN_X + 5 + 2 * DEMO_SORTERS
+        + island * crate::map::demo::MEZZ_BLOCK_PITCH
 }
 
 /// Analytical prediction: envelope, per-zone m², derived aggregates.
@@ -76,10 +90,11 @@ impl AreaScheme {
             n_docks: 8,
             trunk_lanes: 10,
             line_y0: 3,
-            // GATE_X + 6 with TRUNK_LANES=10 → SCAN_X=23 → GATE_X=43 → width 49.
-            // GATE_X gained three columns when the KTYa takeaway, palletizer outfeed
-            // and gate approach became L belts (§4.1); each L spans two columns.
-            width: 49,
+            // The mezzanine sets the width now: ten chute blocks side by side,
+            // east of the dispatch columns. `GATE_X + 6` no longer binds.
+            width: 110,
+            mezz_lift_x: crate::map::demo::SCAN_X + 5,
+            spine_x: crate::map::demo::SPINE_X,
         }
     }
 
@@ -92,11 +107,17 @@ impl AreaScheme {
             self.n_docks,
         );
         let k = self.trunk_lanes.max(1);
-        let pitch = c + 2;
+        // With the chutes on the mezzanine an island is just its scan line plus
+        // the recirculation row above it, so islands sit three rows apart
+        // instead of `C + 2`. The chute stack no longer sets the building's
+        // height either — it sets the mezzanine's, and the ground floor below is
+        // sized by the landing rows the blocks discharge onto, one per island.
+        let pitch = crate::map::demo::LINE_PITCH;
+        let mezz_bottom = crate::map::demo::MEZZ_Y0 + c + ns;
 
         // §2 building envelope.
         let y_last = self.line_y0 + (ns - 1) * pitch;
-        let ship_y = y_last + c + 4;
+        let ship_y = y_last.max(mezz_bottom) + 4;
         let gate_hi = ship_y + 2 * g;
         let manual_y = gate_hi + 3;
         let h = manual_y + 6;
@@ -113,7 +134,21 @@ impl AreaScheme {
             + trunk
             + 3 * ns // §2.6 recirculation loops
             + 2 * ns // island exit (scan tee + post-sorter belt)
-            + ns * c // chute feed column
+            // Mezzanine, per island: the gallery run on level 2 from the lift to
+            // its block, five lift cells (three at the rise, two at the drop),
+            // the feed lane down the block, the pickup column on to the landing
+            // row, and the pallet run west from the palletizer to the spine.
+            + (0..ns)
+                .map(|i| {
+                    let block_x0 = mezz_block_x0(i);
+                    let gallery = block_x0 - (self.mezz_lift_x + 1);
+                    let pickup = i + 1;
+                    let pallet_run = (block_x0 + 1) - (self.spine_x + 1);
+                    // +1 spine divert on the landing row, +1 belt between the
+                    // down lift and the sealer.
+                    gallery + 5 + c + pickup + pallet_run + 2
+                })
+                .sum::<i32>()
             // KTYa takeaway belts (§4.1): one L tile per pair of chute rows, 4 m² each.
             + ns * (c / 2) * 4
             + ns * c // pickup merge column
@@ -130,9 +165,21 @@ impl AreaScheme {
             + 2
             + (2 * (g - 1) + 1) // gate feed column
             + g * 4 // gate approach belts: L cells (§4.1), 4 m² each
-            // nonsort row: east across band remainder + island corridor + after ManualSort.
-            // Gained a column with the L-driven eastward shift of SPINE_X (§4.1).
-            + (14 + (k - 1));
+            // Nonsort route to the manual hall and out of it, spelled out rather
+            // than carried as a fitted constant: the run east from the trunk to
+            // the hall's feed column, the feed and collector columns serving its
+            // rows, and the run from the collector on to the spine.
+            + {
+                let scan_x = crate::map::demo::SCAN_X;
+                let cols = crate::map::demo::MANUAL_COLS;
+                let rows = crate::map::demo::MANUAL_ROWS;
+                // Stops one short of the hall: `SCAN_X - 1` is the feed column,
+                // counted below with the other one rather than as belt.
+                let approach = (scan_x - 1) - (crate::map::demo::TRUNK_X_PUB + 1);
+                let columns = 2 * rows;
+                let exit = self.spine_x - (scan_x + cols) - 1;
+                approach + columns + exit
+            };
 
         // §3 equipment per zone.
         let zones = [
@@ -144,7 +191,13 @@ impl AreaScheme {
             (Zone::Palletizing, ns),
             (Zone::ShipBuffer, 4),
             (Zone::Dispatch, 4 * g),
-            (Zone::Nonsort, 1),
+            // Manual sorting is a hall of workstations (§3б.1): ~22 people at
+            // 6-8 m² each, laid out as a grid rather than the single cell this
+            // used to assume.
+            (
+                Zone::Nonsort,
+                crate::map::demo::MANUAL_COLS * crate::map::demo::MANUAL_ROWS,
+            ),
             (Zone::Transport, transport),
             (Zone::Structure, 2 * (w + h) - 4),
         ];
