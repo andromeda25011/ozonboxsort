@@ -37,27 +37,12 @@ const DOCK_LINES: [&[i32]; 8] = [
     &[8, 9],
 ];
 
-/// East-west span of one island's chute block on the mezzanine: feed lane,
-/// chute, L takeaway (two columns), pickup — and one empty column between
-/// blocks.
-///
-/// The gap is load-bearing. Without it a block's pickup column stands directly
-/// beside the next block's feed lane, both of them tees, so they connect and the
-/// two islands' streams merge: sorter 0 could reach direction 1's chutes, which
-/// is exactly what an island is meant not to do.
-const MEZZ_ISLAND_PITCH: i32 = 6;
 
 /// Top row of the mezzanine chute blocks. All ten start here, side by side.
 pub const MEZZ_Y0: i32 = 3;
 
 /// West edge of the mezzanine chute blocks.
 ///
-/// Clear of the ground-floor dispatch columns rather than starting at `FEED_X`.
-/// The blocks are only overhead, but the boxes they send down have to land
-/// somewhere and travel back to a sealer, and with the blocks sitting directly
-/// above the sealer column that return path ran through the very cells the
-/// block occupies — island 0 fenced itself off from its own sealer.
-const MEZZ_X0: i32 = GATE_X + 4;
 
 /// Row spacing of islands on the ground floor.
 ///
@@ -76,10 +61,6 @@ const SORT_X: i32 = SCAN_X + 2;
 const EXIT_X: i32 = SCAN_X + 4;
 const FEED_X: i32 = SCAN_X + 5;
 pub const CHUTE_X: i32 = SCAN_X + 6;
-/// Takeaway belt at `CHUTE_X + 1` is an L tile (§4.1) spanning two columns, so the
-/// pickup merge column and everything east of it shift one column further out.
-const PICK_X: i32 = SCAN_X + 9;
-const SEAL_X: i32 = SCAN_X + 10;
 pub const SPINE_X: i32 = SCAN_X + 11;
 pub const PALLET_X: i32 = SCAN_X + 12;
 pub const SHIP_X: i32 = SCAN_X + 15;

@@ -713,6 +713,14 @@ pub fn run_bench(mut args: BenchArgs) -> Result<(), String> {
         Some(p) => format!("{:?}", p.display().to_string()),
         None => "null".to_string(),
     };
+    // Economics belongs in the machine-readable output too: the text report is
+    // for reading, but scripts and the dashboard consume the JSON, and a figure
+    // that exists in only one of them is a figure that will drift.
+    let econ_json = crate::map::economics::Economics::from_map(
+        &econ_map,
+        rate(d_sorted, measure_h) as f32,
+        params.n_manual_workers + 20,
+    );
     let json = format!(
             "{{\
 \"map\":{map_name:?},\
@@ -757,7 +765,16 @@ pub fn run_bench(mut args: BenchArgs) -> Result<(), String> {
 \"free_m2\":{:.0},\
 \"area_utilization_pct\":{:.1},\
 \"width_m\":{},\
-\"height_m\":{}\
+\"height_m\":{},\
+\"capex_mrub\":{:.0},\
+\"equipment_mrub\":{:.0},\
+\"building_mrub\":{:.0},\
+\"opex_mrub_year\":{:.0},\
+\"cost_per_parcel_rub\":{:.3},\
+\"manual_cost_per_parcel_rub\":{:.3},\
+\"headcount\":{},\
+\"manual_headcount\":{},\
+\"payback_years\":{:.1}\
 }}",
             args.scale.label(),
             args.seed,
@@ -800,6 +817,15 @@ pub fn run_bench(mut args: BenchArgs) -> Result<(), String> {
             area.utilization() * 100.0,
             area.width_cells,
             area.height_cells,
+            econ_json.capex_mrub(),
+            econ_json.equipment_mrub,
+            econ_json.building_mrub,
+            econ_json.opex_mrub_year(),
+            econ_json.cost_per_parcel_rub,
+            econ_json.manual_cost_per_parcel_rub,
+            econ_json.headcount,
+            econ_json.manual_headcount,
+            econ_json.payback_years,
         );
     if let Some(p) = &args.json_out {
         std::fs::write(p, &json).map_err(|e| format!("write {}: {e}", p.display()))?;
