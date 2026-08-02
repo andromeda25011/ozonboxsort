@@ -130,7 +130,13 @@ fn setup_ui(commands: &mut Commands, assets: &GameAssets, lang: Lang) {
                 // which draws opaque and on top of everything: whatever it covers
                 // stops being clickable. The palette scrolls, so losing height
                 // costs nothing.
-                bottom: Val::Px(268.0),
+                //
+                // As a share of the window, not a fixed 268 px, because the
+                // overlay is itself sized in shares (0.21 of height plus a 0.05
+                // margin). The fixed value held up to about 900 px tall and then
+                // fell behind: at 1080 the overlay reached twelve pixels into the
+                // palette, and those rows stopped responding to clicks.
+                bottom: Val::Percent(28.0),
                 width: Val::Px(168.0),
                 flex_direction: FlexDirection::Column,
                 row_gap: Val::Px(8.0),
@@ -351,7 +357,11 @@ fn setup_ui(commands: &mut Commands, assets: &GameAssets, lang: Lang) {
                 top: Val::Px(10.0),
                 right: Val::Px(10.0),
                 bottom: Val::Px(42.0),
+                // Fixed width keeps the metrics readable, but it must not eat a
+                // narrow window: capped at a third of it, below which the panel
+                // would leave the toolbar and canvas no room at all.
                 width: Val::Px(372.0),
+                max_width: Val::Percent(33.0),
                 flex_direction: FlexDirection::Column,
                 row_gap: Val::Px(8.0),
                 padding: UiRect::all(Val::Px(12.0)),
@@ -1481,5 +1491,47 @@ mod preview_tests {
             before,
             "mode off must not touch the clock"
         );
+    }
+}
+
+#[cfg(test)]
+mod zones_button {
+    use super::*;
+
+    /// The Zones button must produce a status line with real numbers.
+    ///
+    /// It reads as broken when nothing appears, and the cause is usually
+    /// upstream of the text: the figure is computed but the button never gets
+    /// clicked because flex shrank it to zero width in a crowded toolbar. This
+    /// covers the half that can be tested headlessly — that the numbers exist
+    /// and reach the string.
+    #[test]
+    fn reports_service_floor() {
+        use crate::map::area::{service_areas, AreaReport};
+        let map = crate::map::demo_map();
+        let params = crate::sim::SimParams::analytics();
+        let report = AreaReport::compute(&map);
+        let machines = map.tiles().filter(|t| t.kind.is_machine()).count();
+        let areas = service_areas(
+            machines,
+            params.n_manual_workers + 20,
+            params.cap_tare_store,
+            params.cap_scrap_store,
+        );
+        let total: f32 = areas.iter().map(|(_, m2)| *m2).sum();
+        let line = i18n::status_zones(Lang::Ru, total, report.free_m2);
+        assert!(total > 0.0, "service areas computed to zero");
+        assert!(
+            line.contains(&format!("{total:.0}")),
+            "status line is missing the figure it reports: {line}"
+        );
+        assert!(
+            line.contains(&format!("{:.0}", report.free_m2)),
+            "status line is missing the free-floor figure: {line}"
+        );
+        // English too: the button is in both languages and a missing arm would
+        // show a placeholder rather than a number.
+        let en = i18n::status_zones(Lang::En, total, report.free_m2);
+        assert!(en.contains("m²"), "English status line has no figures: {en}");
     }
 }

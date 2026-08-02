@@ -64,8 +64,12 @@ pub fn toolbar_node() -> Node {
     Node {
         position_type: PositionType::Absolute,
         top: Val::Px(10.0),
+        // Clear of the palette on the left and the HUD on the right, both of
+        // which are fixed-width. On a window too narrow for all three the
+        // toolbar keeps a usable minimum and scrolls rather than vanishing.
         left: Val::Px(188.0),
         right: Val::Px(392.0),
+        min_width: Val::Px(320.0),
         height: Val::Px(48.0),
         flex_direction: FlexDirection::Row,
         align_items: AlignItems::Center,
@@ -84,6 +88,11 @@ pub fn btn_node(pad_x: f32, pad_y: f32) -> Node {
         justify_content: JustifyContent::Center,
         align_items: AlignItems::Center,
         min_height: Val::Px(30.0),
+        // Never squeeze a button to nothing. Flex shrinks children by default,
+        // so on a narrow window the last buttons in the toolbar collapsed to
+        // zero width — present in the tree, invisible on screen and impossible
+        // to click. The row scrolls instead, which is what the overflow is for.
+        flex_shrink: 0.0,
         ..default()
     }
 }
