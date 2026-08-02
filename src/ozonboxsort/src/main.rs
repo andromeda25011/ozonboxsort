@@ -226,14 +226,23 @@ fn sim_tick(time: Res<Time>, mut sim: ResMut<SimRes>, mut snap: ResMut<SnapCache
     snap.0 = sim.0.snapshot();
 }
 
-/// Refreshes the shipped `maps/demo.ron` so the file on disk stays in sync with
-/// the layout code. No-op under WASM, which has no filesystem to write to.
+/// Writes `maps/demo.ron` if it is not there, so a fresh checkout has a map to
+/// open. No-op under WASM, which has no filesystem to write to.
+///
+/// It used to rewrite the file on every launch despite the name, which left the
+/// working tree dirty after simply running the GUI and made `git pull` refuse to
+/// merge. The file is generated from `demo_map()` and kept in the repository so
+/// the layout is readable without a build; `cargo test` regenerates it
+/// deliberately (`write_demo_ron_file`), and that is the one place that should.
 fn save_demo_map_if_missing(map: Res<MapRes>) {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let dir = build::maps_dir();
-        let _ = std::fs::create_dir_all(&dir);
         let path = dir.join("demo.ron");
+        if path.exists() {
+            return;
+        }
+        let _ = std::fs::create_dir_all(&dir);
         if let Err(e) = map.0.to_document().save_ron(&path) {
             eprintln!("demo map save: {e}");
         }

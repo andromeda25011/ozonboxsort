@@ -52,6 +52,7 @@ pub enum LocKey {
     ActionLang,
     ActionPreview,
     ActionZones,
+    ActionFloor,
     FooterHint,
 }
 
@@ -87,6 +88,8 @@ pub fn t(lang: Lang, key: LocKey) -> &'static str {
         (Lang::En, LocKey::ActionDirUp) => "Dir +",
         (Lang::Ru, LocKey::ActionLang) => "Язык",
         (Lang::En, LocKey::ActionLang) => "Lang",
+        (Lang::Ru, LocKey::ActionFloor) => "Этаж",
+        (Lang::En, LocKey::ActionFloor) => "Floor",
         (Lang::Ru, LocKey::ActionZones) => "Зоны",
         (Lang::En, LocKey::ActionZones) => "Zones",
         (Lang::Ru, LocKey::ActionPreview) => "3D товар",
@@ -247,15 +250,48 @@ pub fn service_area_label(lang: Lang, area: crate::map::area::ServiceArea) -> &'
     }
 }
 
+/// Save/load attempted in the browser, which has no filesystem.
+#[cfg(target_arch = "wasm32")]
+pub fn status_no_filesystem(lang: Lang) -> String {
+    match lang {
+        Lang::Ru => "Сохранение и загрузка недоступны в браузере — карта строится кодом".into(),
+        Lang::En => "Save and load need a filesystem; in the browser the map is built in code".into(),
+    }
+}
+
+/// Storey switched, with the keyboard shortcut named so it is discoverable.
+pub fn status_floor(lang: Lang, floors: crate::view::FloorView) -> String {
+    use crate::view::FloorView;
+    match (lang, floors) {
+        (Lang::Ru, FloorView::All) => {
+            "Все этажи: верхние показаны полупрозрачными. «Этаж» или PageUp — по одному".into()
+        }
+        (Lang::Ru, f) => format!(
+            "Показан {} — «Этаж» или PageUp для следующего",
+            floor_label(lang, f)
+        ),
+        (Lang::En, FloorView::All) => {
+            "All floors, upper ones faded. Floor or PageUp steps through them one at a time".into()
+        }
+        (Lang::En, f) => format!(
+            "Showing {} — Floor or PageUp for the next",
+            floor_label(lang, f)
+        ),
+    }
+}
+
 /// Which storey the plan is showing.
-pub fn floor_label(lang: Lang, level: i8) -> String {
-    match (lang, level) {
-        (Lang::Ru, 0) => "1 этаж".into(),
-        (Lang::Ru, 1) => "мезонин".into(),
-        (Lang::Ru, n) => format!("уровень {n}"),
-        (Lang::En, 0) => "ground".into(),
-        (Lang::En, 1) => "mezzanine".into(),
-        (Lang::En, n) => format!("level {n}"),
+pub fn floor_label(lang: Lang, floors: crate::view::FloorView) -> String {
+    use crate::view::FloorView;
+    match (lang, floors) {
+        (Lang::Ru, FloorView::All) => "все этажи".into(),
+        (Lang::Ru, FloorView::Single(0)) => "1 этаж".into(),
+        (Lang::Ru, FloorView::Single(1)) => "мезонин".into(),
+        (Lang::Ru, FloorView::Single(n)) => format!("уровень {n}"),
+        (Lang::En, FloorView::All) => "all floors".into(),
+        (Lang::En, FloorView::Single(0)) => "ground".into(),
+        (Lang::En, FloorView::Single(1)) => "mezzanine".into(),
+        (Lang::En, FloorView::Single(n)) => format!("level {n}"),
     }
 }
 

@@ -81,6 +81,13 @@ pub enum ActionKind {
     Lang,
     /// Toggle the in-window libobj 3D preview of the selected parcel.
     Preview,
+    /// Step to the next storey, wrapping at the top.
+    ///
+    /// The keyboard has PageUp/PageDown, but a plan that silently shows one of
+    /// two floors needs the control visible — otherwise the mezzanine, which
+    /// holds all four hundred chutes, is simply missing as far as the user can
+    /// tell.
+    Floor,
     /// Report the service and welfare floor the layout needs (Q&A [09:33],
     /// [47:39]). On demand rather than always on: these areas are computed
     /// against the free space, not drawn as tiles, so showing them beside the
@@ -240,6 +247,7 @@ fn setup_ui(commands: &mut Commands, assets: &GameAssets, lang: Lang) {
                 (ActionKind::RunStop, LocKey::ActionStart, BtnKind::Primary),
                 (ActionKind::Preview, LocKey::ActionPreview, BtnKind::Normal),
                 (ActionKind::Zones, LocKey::ActionZones, BtnKind::Normal),
+                (ActionKind::Floor, LocKey::ActionFloor, BtnKind::Normal),
             ] {
                 let label = t(lang, key).to_string();
                 let mut entity = p.spawn((
@@ -848,6 +856,12 @@ pub fn action_clicks(
             // stores, so it lives in `apply_preview_request`; here we only raise
             // the request flag.
             ActionKind::Preview => preview.toggle_requested = true,
+            ActionKind::Floor => {
+                let top = map.0.tiles().map(|t| t.pos.level).max().unwrap_or(0);
+                view.floors = crate::view::next_floor_view(view.floors, top);
+                editor.status = i18n::status_floor(*lang, view.floors);
+                rebuild.needed = true;
+            }
             ActionKind::Zones => {
                 use crate::map::area::{free_floor_m2, service_areas};
                 view.zones = !view.zones;
@@ -1162,7 +1176,7 @@ pub fn update_hud(
         // The storey has to be on screen somewhere: with the plan showing one
         // floor at a time, an empty-looking hall is otherwise indistinguishable
         // from being on the wrong level.
-        let floor = i18n::floor_label(lang, view.level);
+        let floor = i18n::floor_label(lang, view.floors);
         *t = Text::new(format!(
             "{} · {} · rot={} · size={:?} · sink={} · {floor}\n{}",
             i18n::mode_label(lang, *mode == AppMode::Build),

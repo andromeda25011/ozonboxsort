@@ -22,6 +22,8 @@ pub use demo::demo_map;
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+// Saving and loading are native-only, and so is the path type they need.
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 
 /// Pixel size of one M-tile on screen.
@@ -467,11 +469,13 @@ impl MapDocument {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn load_ron(path: impl AsRef<Path>) -> Result<Self, String> {
         let text = std::fs::read_to_string(path.as_ref()).map_err(|e| e.to_string())?;
         ron::from_str(&text).map_err(|e| e.to_string())
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn save_ron(&self, path: impl AsRef<Path>) -> Result<(), String> {
         let text = ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())
             .map_err(|e| e.to_string())?;
@@ -506,6 +510,7 @@ impl Map {
         map
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn to_document(&self) -> MapDocument {
         let mut tiles: Vec<_> = self.tiles.values().cloned().collect();
         tiles.sort_by_key(|t| (t.pos.y, t.pos.x));

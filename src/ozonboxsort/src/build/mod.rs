@@ -46,7 +46,10 @@ pub fn editor_keyboard(
     keys: Res<ButtonInput<KeyCode>>,
     mut editor: ResMut<EditorState>,
     mut mode: ResMut<AppMode>,
-    mut map: ResMut<MapRes>,
+    // Only Ctrl+L mutates the map, and that is native-only: the browser has no
+    // file to load from.
+    #[cfg(not(target_arch = "wasm32"))] mut map: ResMut<MapRes>,
+    #[cfg(target_arch = "wasm32")] map: ResMut<MapRes>,
     mut sim: ResMut<SimRes>,
     mut params: ResMut<ParamsRes>,
     mut rebuild: ResMut<crate::view::RebuildMap>,
@@ -161,6 +164,17 @@ pub fn editor_keyboard(
         editor.status = crate::ui::i18n::status_speed(*lang, next.label());
     }
 
+    // Save/load touch the filesystem, which the browser build does not have:
+    // `maps_dir()` is the build machine's path and means nothing there. Saying
+    // so beats a confusing "load err: No such file".
+    #[cfg(target_arch = "wasm32")]
+    if keys.pressed(KeyCode::ControlLeft)
+        && (keys.just_pressed(KeyCode::KeyS) || keys.just_pressed(KeyCode::KeyL))
+    {
+        editor.status = crate::ui::i18n::status_no_filesystem(*lang);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     if keys.just_pressed(KeyCode::KeyS) && keys.pressed(KeyCode::ControlLeft) {
         let path = maps_dir().join("autosave.ron");
         match map.0.to_document().save_ron(&path) {
@@ -169,6 +183,7 @@ pub fn editor_keyboard(
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     if keys.just_pressed(KeyCode::KeyL) && keys.pressed(KeyCode::ControlLeft) {
         let path = maps_dir().join("demo.ron");
         match crate::map::MapDocument::load_ron(&path) {
@@ -378,6 +393,9 @@ pub fn update_ghost(
         });
 }
 
+/// Where maps are kept on disk. Native-only: the browser has no filesystem, and
+/// the path is the build machine's anyway.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn maps_dir() -> std::path::PathBuf {
     let mut p = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     p.push("maps");
@@ -397,11 +415,8 @@ pub fn camera_pan_zoom(
     // there has to be a way to reach the other one — and the mezzanine holds all
     // four hundred chutes, which is most of what there is to look at.
     let top = map.0.tiles().map(|t| t.pos.level).max().unwrap_or(0);
-    if keys.just_pressed(KeyCode::PageUp) && view.level < top {
-        view.level += 1;
-    }
-    if keys.just_pressed(KeyCode::PageDown) && view.level > 0 {
-        view.level -= 1;
+    if keys.just_pressed(KeyCode::PageUp) || keys.just_pressed(KeyCode::PageDown) {
+        view.floors = crate::view::next_floor_view(view.floors, top);
     }
 
     let Ok((mut tf, mut projection)) = camera_q.single_mut() else {
