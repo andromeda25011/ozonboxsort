@@ -70,36 +70,53 @@ if ($have -ne $want) {
 # success while a completely different cargo does the compiling and has no wasm
 # std anywhere near it.
 #
-# So ask each candidate directly: run its rustc, take its own sysroot, and look
-# for the target's std inside it. First one that has it, wins.
-function Test-WasmStd($rustcExe) {
-    try { $sysroot = (& $rustcExe --print sysroot 2>$null).Trim() } catch { return $false }
-    if (-not $sysroot) { return $false }
-    Test-Path (Join-Path $sysroot 'lib\rustlib\wasm32-unknown-unknown\lib')
+# So look for the std itself on disk, in a specific toolchain directory. Not via
+# "rustup run <tc> rustc --print sysroot": that goes through the shim, which
+# picks its target directory from the environment, so on a machine with a
+# standalone Rust in PATH it can answer for a toolchain other than the one named
+# -- which is the very confusion being untangled here.
+#
+# Checking for .rlib files rather than the directory: "rustup target remove"
+# leaves the directory behind, so an empty one means the target is not there.
+function Test-WasmStd($toolchainDir) {
+    if (-not $toolchainDir) { return $false }
+    $lib = Join-Path $toolchainDir 'lib\rustlib\wasm32-unknown-unknown\lib'
+    if (-not (Test-Path $lib)) { return $false }
+    [bool](Get-ChildItem -Path $lib -Filter *.rlib -ErrorAction SilentlyContinue | Select-Object -First 1)
 }
 
 $cargoCmd = $null
 $cargoArgs = @()
-if (Test-WasmStd 'rustc') {
+
+# The cargo that a plain PATH lookup finds, and the sysroot its own rustc
+# reports, are the pair that decides whether "cargo build" works unaided.
+$pathSysroot = $null
+if (Get-Command rustc -ErrorAction SilentlyContinue) {
+    $pathSysroot = "$(& rustc --print sysroot 2>$null | Select-Object -First 1)".Trim()
+}
+if (Test-WasmStd $pathSysroot) {
     # Plain PATH lookup already works, use it and keep the output familiar.
     $cargoCmd = 'cargo'
 } elseif (Get-Command rustup -ErrorAction SilentlyContinue) {
-    # Fall back to whichever rustup toolchain has the target, and go through
-    # rustup explicitly so PATH order stops mattering.
+    Write-Host "==> cargo in PATH cannot target wasm ($pathSysroot), looking for a toolchain that can" -ForegroundColor Yellow
+    $rustupHome = "$(& rustup show home 2>$null | Select-Object -First 1)".Trim()
+    if (-not $rustupHome) { $rustupHome = Join-Path $env:USERPROFILE '.rustup' }
     foreach ($tc in (rustup toolchain list) -replace ' \(.*\)$', '') {
-        $probe = (& rustup run $tc rustc --print sysroot 2>$null | Select-Object -First 1)
-        if ($probe -and (Test-Path (Join-Path "$probe".Trim() 'lib\rustlib\wasm32-unknown-unknown\lib'))) {
-            $cargoCmd = 'rustup'
-            $cargoArgs = @('run', $tc, 'cargo')
-            Write-Host "==> using toolchain $tc (the cargo in PATH cannot target wasm)" -ForegroundColor Yellow
+        $dir = Join-Path $rustupHome "toolchains\$tc"
+        if (Test-WasmStd $dir) {
+            # Call the toolchain's cargo.exe by full path. "rustup run" would go
+            # back through the shim this check just worked around.
+            $cargoCmd = Join-Path $dir 'bin\cargo.exe'
+            Write-Host "==> using $cargoCmd" -ForegroundColor Yellow
             break
         }
+        Write-Host "    $tc : no wasm std" -ForegroundColor DarkGray
     }
 }
 
 if (-not $cargoCmd) {
     $which = (Get-Command cargo -ErrorAction SilentlyContinue).Source
-    Fail "No cargo available that can build for wasm32-unknown-unknown (tried $which)." `
+    Fail "No cargo can build for wasm32-unknown-unknown (PATH cargo: $which, sysroot: $pathSysroot)." `
          'rustup target add wasm32-unknown-unknown'
 }
 
