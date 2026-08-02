@@ -726,3 +726,42 @@ mod island_isolation {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 }
+
+#[cfg(test)]
+mod tile_overlap {
+    use super::*;
+    use std::collections::HashMap;
+
+    /// No two tiles may occupy the same cell on the same storey.
+    ///
+    /// Cells shared *between* storeys are normal and expected — that is what a
+    /// mezzanine is. What must never happen is two tiles claiming one cell on
+    /// one floor: on screen it draws as conveyors passing through each other,
+    /// and in the simulation one of them silently loses its ports.
+    #[test]
+    fn no_two_tiles_share_a_cell_on_one_storey() {
+        let m = demo_map();
+        let mut occupied: HashMap<(i32, i32, i8), &'static str> = HashMap::new();
+        let mut clashes: Vec<String> = Vec::new();
+        for t in m.tiles() {
+            let (w, h) = t.size.footprint();
+            for dy in 0..h {
+                for dx in 0..w {
+                    let key = (t.pos.x + dx, t.pos.y + dy, t.pos.level);
+                    if let Some(prev) = occupied.insert(key, t.kind.label()) {
+                        clashes.push(format!(
+                            "({},{}) L{}: {} over {}",
+                            key.0, key.1, key.2, t.kind.label(), prev
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(
+            clashes.is_empty(),
+            "{} cells claimed twice on one storey:\n{}",
+            clashes.len(),
+            clashes.iter().take(8).cloned().collect::<Vec<_>>().join("\n")
+        );
+    }
+}

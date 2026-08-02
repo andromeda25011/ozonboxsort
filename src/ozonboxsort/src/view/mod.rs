@@ -102,10 +102,25 @@ pub fn rebuild_map_visuals(
         rebuild.highlight_errors.iter().copied().collect();
     let lang = *lang;
 
+    // Storeys are drawn side by side, like the sheets of a plan. Stacking them
+    // in the same coordinates — which is what happened while the renderer
+    // ignored `level` — puts the mezzanine's chutes on top of the ground floor's
+    // belts: 275 cells of the demo map overlap that way, every one of them a
+    // pair of tiles on different floors. On screen it reads as conveyors
+    // crossing through each other and a topology that could not be built.
+    let level_offset_x = map
+        .0
+        .tiles()
+        .map(|t| t.pos.x + t.size.footprint().0)
+        .max()
+        .unwrap_or(0) as f32
+        * TILE_PX
+        + TILE_PX * 4.0;
+
     for tile in map.0.tiles() {
         let (fw, fh) = tile.size.footprint();
         let (cx, cy) = tile.pos.world_center();
-        let wx = cx + (fw as f32 - 1.0) * TILE_PX * 0.5;
+        let wx = cx + (fw as f32 - 1.0) * TILE_PX * 0.5 + tile.pos.level as f32 * level_offset_x;
         let wy = cy + (fh as f32 - 1.0) * TILE_PX * 0.5;
         let size = Vec2::new(fw as f32 * TILE_PX, fh as f32 * TILE_PX);
         let err = highlights.contains(&tile.node_id());

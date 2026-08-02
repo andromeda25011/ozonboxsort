@@ -396,7 +396,12 @@ pub fn camera_pan_zoom(
         return;
     };
 
-    let (map_w, map_h) = map.0.bounds.world_size();
+    let (bounds_w, map_h) = map.0.bounds.world_size();
+    // Storeys are drawn side by side, so the drawing is wider than one floor's
+    // bounds. Fitting to the bounds alone framed the ground floor and left the
+    // mezzanine off-screen entirely.
+    let storeys = map.0.tiles().map(|t| t.pos.level).max().unwrap_or(0) as f32;
+    let map_w = bounds_w * (storeys + 1.0) + storeys * crate::map::TILE_PX * 4.0;
     let (vw, vh) = windows
         .iter()
         .next()
@@ -408,8 +413,8 @@ pub fn camera_pan_zoom(
     let fit = (map_w / vw.max(1.0)).max(map_h / vh.max(1.0)) * 1.06;
     let max_zoom = (fit * 1.5).max(4.0);
 
-    // F (or Home) frames the entire facility — the fastest way back when zoomed
-    // into a corner of a 49×482 map.
+    // F (or Home) frames the entire facility, both storeys — the fastest way
+    // back when zoomed into a corner.
     if keys.just_pressed(KeyCode::KeyF) || keys.just_pressed(KeyCode::Home) {
         tf.translation.x = map_w * 0.5;
         tf.translation.y = map_h * 0.5;

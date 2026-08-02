@@ -664,6 +664,17 @@ impl SimWorld {
         let mut ordered_tiles: Vec<&crate::map::Tile> = map.tiles().collect();
         ordered_tiles.sort_by_key(|t| (t.pos.y, t.pos.x));
 
+        // Storeys are laid out side by side for display (see `view::sync_map`),
+        // and item coordinates have to use the same offset or parcels on the
+        // mezzanine would be drawn over the ground floor.
+        let level_offset_x = map
+            .tiles()
+            .map(|t| t.pos.x + t.size.footprint().0)
+            .max()
+            .unwrap_or(0) as f32
+            * TILE_PX
+            + TILE_PX * 4.0;
+
         for tile in ordered_tiles.iter().copied() {
             if !tile.kind.is_traversable() {
                 continue;
