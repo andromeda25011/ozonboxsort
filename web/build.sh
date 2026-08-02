@@ -47,6 +47,19 @@ wasm-bindgen \
   "$root/target/wasm32-unknown-unknown/$target_dir/ozonboxsort.wasm"
 
 echo "==> assets + page"
+# wasm-opt halves the binary: 52M -> 25M on this project, and the browser has
+# to fetch every byte of it. Optional so the build still works without it, but
+# say what it costs rather than shipping twice the download in silence.
+if command -v wasm-opt >/dev/null 2>&1; then
+  echo "==> wasm-opt -Os"
+  wasm-opt -Os --strip-debug --strip-producers \
+    "$dist/ozonboxsort_bg.wasm" -o "$dist/ozonboxsort_bg.opt.wasm"
+  mv "$dist/ozonboxsort_bg.opt.wasm" "$dist/ozonboxsort_bg.wasm"
+else
+  echo "==> wasm-opt not found — bundle will be about twice the size" >&2
+  echo "    cargo install wasm-opt --version 0.116.1" >&2
+fi
+
 cp "$here/index.html" "$dist/index.html"
 # Bevy fetches assets relative to the page (see assets::assets_path under wasm32).
 cp -r "$root/src/assets" "$dist/assets"
