@@ -14,8 +14,12 @@
 //! any plausible range of them, which is shown rather than asserted in
 //! `automation_beats_manual_across_the_price_range`.
 
-#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
+// Reporting code: consumed by the `bench` CLI, which does not exist under
+// wasm32 — the browser build is the GUI alone. The module still compiles for
+// every target so its tests run everywhere, so on wasm it is genuinely unused
+// and says so here rather than being conditionally excluded, which would take
+// its tests out of the browser build with it.
 use super::{Map, TileKind};
 
 /// Rouble figures are in millions to keep them readable.

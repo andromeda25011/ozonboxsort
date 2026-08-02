@@ -557,7 +557,7 @@ fn belt_tiles_are_single_file() {
 fn belt_size_matches_cargo_gauge() {
     // ROAD_TO_100K §4.1: the size of a belt follows what physically rides on it.
     // S = loose parcel after singulation, M = mainline parcels, L = KTYa/pallets.
-    use crate::map::demo::{CHUTE_X, GATE_FEED_X, PALLET_X, SCAN_X};
+    use crate::map::demo::{PALLET_X, SCAN_X};
     let map = demo_map();
 
     // Chute rows only: the nonsort corridor to ManualSort also crosses this column

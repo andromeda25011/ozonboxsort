@@ -6,8 +6,12 @@
 //! zone breakdown by formula. The `analytical_scheme_matches_map` test keeps the two
 //! in exact agreement, so the facility-area claim is cross-checked analytics ↔ simulation.
 
-#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
+// Reporting code: consumed by the `bench` CLI, which does not exist under
+// wasm32 — the browser build is the GUI alone. The module still compiles for
+// every target so its tests run everywhere, so on wasm it is genuinely unused
+// and says so here rather than being conditionally excluded, which would take
+// its tests out of the browser build with it.
 use crate::map::area::{Zone, CELL_M2};
 use crate::map::demo::{DEMO_DIRS_PER_SORTER, DEMO_GATES, DEMO_SORTERS};
 

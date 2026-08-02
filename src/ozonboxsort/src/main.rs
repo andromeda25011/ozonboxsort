@@ -104,6 +104,11 @@ fn run_gui() {
         .add_plugins(libobj::PreviewOverlayPlugin)
         .insert_resource(ClearColor(ui::theme::BG_APP))
         .insert_resource(ui::PreviewRequest::default())
+        // Registered with the other app resources, not inside the UI plugin:
+        // `camera_pan_zoom` reads it and runs whether or not the HUD has been
+        // built, so a resource created only by the UI panicked on the first
+        // frame with "Resource does not exist".
+        .insert_resource(view::ViewState::default())
         .insert_resource(AppMode::Build)
         .insert_resource(ui::Lang::Ru)
         .insert_resource(EditorState::default())

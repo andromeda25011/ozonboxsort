@@ -4,18 +4,21 @@ pub mod ports;
 mod validate;
 pub mod demo;
 pub mod area;
+// Report-only modules: the analytical cross-check, the cost model and the glTF
+// export all exist for the `bench` CLI, which is not built for wasm32 — the
+// browser target is the GUI alone. Excluding them outright keeps the browser
+// build free of code it cannot reach, and means no module has to carry a
+// blanket `allow(dead_code)` to stay quiet there.
+#[cfg(not(target_arch = "wasm32"))]
 pub mod area_model;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod economics;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod gltf;
 
 pub use ports::{Dir, build_adjacency};
 pub use validate::validate_map;
 pub use demo::demo_map;
-// Area reporting is consumed by the bench report, which is native-only; the
-// module itself stays compiled under WASM so the analytical cross-check keeps
-// building (and its test keeps running) on every target.
-#[cfg_attr(target_arch = "wasm32", allow(unused_imports))]
-pub use area::AreaReport;
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;

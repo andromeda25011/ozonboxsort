@@ -4,8 +4,12 @@
 //! (same topology and ratios, fewer parcels) so the Bevy UI stays responsive.
 //! Use [`SimParams::analytics`] for full 100k/h headless runs.
 
-#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
+// Reporting code: consumed by the `bench` CLI, which does not exist under
+// wasm32 — the browser build is the GUI alone. The module still compiles for
+// every target so its tests run everywhere, so on wasm it is genuinely unused
+// and says so here rather than being conditionally excluded, which would take
+// its tests out of the browser build with it.
 use rand::Rng;
 use serde::{Deserialize, Serialize};
 
@@ -20,6 +24,7 @@ pub const ANALYTICS_SORTERS: u32 = 10;
 /// enough while the model wrote 4-5% of the stream off as inbound nonsort and
 /// ignored planned service; with both corrected `sorters_required()` returns
 /// twelve, and that gap is the honest sizing answer rather than a tuning knob.
+#[cfg(not(target_arch = "wasm32"))]
 pub const ANALYTICS_SORTER_DESIGN_ITEMS_PER_HOUR: f32 = 10_000.0;
 pub const ANALYTICS_PALLETS_PER_HOUR: f32 = 185.0;
 pub const ANALYTICS_PALLETS_PER_TRUCK: u32 = 32;
@@ -217,6 +222,7 @@ impl SimParams {
     }
 
     /// Load a full parameter set from a RON file (`bench --params`).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn load_ron(path: impl AsRef<std::path::Path>) -> Result<Self, String> {
         let path = path.as_ref();
         let text = std::fs::read_to_string(path)
@@ -225,6 +231,7 @@ impl SimParams {
     }
 
     /// Write this parameter set as pretty RON (`bench --dump-params`).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn save_ron(&self, path: impl AsRef<std::path::Path>) -> Result<(), String> {
         let path = path.as_ref();
         let text = ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())
@@ -460,10 +467,10 @@ impl SimParams {
     /// full 0.088 m³ box weighs about 16 kg — but it binds hard for dense goods,
     /// and equipment downstream is specified to carry the loaded box either way
     /// (Q&A [48:58]).
-    pub fn ktya_is_full(&self, volume_m3: f32, mass_kg: f32, next: &crate::sim::item_gen::ItemAttrs) -> bool {
-        volume_m3 + next.volume_m3 > self.ktya_usable_volume_m3()
-            || mass_kg + next.mass_kg > self.max_ktya_mass_kg
+    pub fn ktya_is_full(&self, volume_m3: f32, mass_kg: f32) -> bool {
+        volume_m3 >= self.ktya_usable_volume_m3() || mass_kg >= self.max_ktya_mass_kg
     }
+
 
     pub fn sample_t_load(&self, rng: &mut impl Rng) -> f32 {
         // Triangular [min, mode, max].
@@ -581,6 +588,7 @@ impl SimParams {
     /// corrected the same ten fall short, which is a sizing result rather than a
     /// rounding detail — hence a function, so the number is derived and not
     /// quietly hardcoded.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn sorters_required(&self) -> u32 {
         let per_unit = ANALYTICS_SORTER_DESIGN_ITEMS_PER_HOUR * self.sorter_availability();
         if per_unit <= 0.0 {

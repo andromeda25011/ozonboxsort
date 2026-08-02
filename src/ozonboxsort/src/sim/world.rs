@@ -5,8 +5,12 @@
 //! is identical on every target, so under WASM those entry points simply have no
 //! caller.
 
-#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
+// Reporting code: consumed by the `bench` CLI, which does not exist under
+// wasm32 — the browser build is the GUI alone. The module still compiles for
+// every target so its tests run everywhere, so on wasm it is genuinely unused
+// and says so here rather than being conditionally excluded, which would take
+// its tests out of the browser build with it.
 use super::item_gen::{
     generate_item_attrs_cdf, build_dir_cdf, roll_direction_cdf, singul_probability,
     scan_nonsort_probability, noread_probability, fall_probability, ItemAttrs, ShapeKind,
@@ -352,8 +356,9 @@ impl Ord for Event {
     }
 }
 
+/// Operational diagnostics for the bench report.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone, Default)]
-#[allow(dead_code)]
 pub struct OpsDiag {
     pub tare_pool: u32,
     pub pallet_pool: u32,
@@ -380,6 +385,7 @@ pub struct OpsDiag {
 /// Aggregated live state for one operation type (all nodes of a `TileKind`).
 /// `throughput` and `blocked_time` are cumulative counters; `cargo`/`queue` are
 /// instantaneous snapshots. Used by the analytics CSV export (per-operation metrics).
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct OpAgg {
     pub nodes: u32,
@@ -393,6 +399,7 @@ pub struct OpAgg {
 }
 
 /// Flow-order rank for an operation kind (intake → dispatch), for stable report order.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn op_flow_order(kind: TileKind) -> u8 {
     match kind {
         TileKind::DockIn => 0,
@@ -1055,6 +1062,7 @@ impl SimWorld {
     }
 
     /// Advance until `target_time` with no soft event cap (tests / headless CLI).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn step_until(&mut self, target_time: f32) {
         // Keep draining until the clock reaches the target. A single budget slice
         // can be exhausted by retry storms; looping avoids a stalled sim clock.
@@ -1079,6 +1087,7 @@ impl SimWorld {
 
     /// Per-operation-kind aggregate of live node state, sorted in flow order.
     /// Feeds the analytics CSV (per-operation throughput / blocked-time / occupancy).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn op_stats(&self) -> Vec<(TileKind, OpAgg)> {
         let mut by_kind: HashMap<TileKind, OpAgg> = HashMap::new();
         for n in self.nodes.values() {
@@ -1107,6 +1116,7 @@ impl SimWorld {
     }
 
     /// Lightweight ops counters for CLI / HUD diagnostics.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn ops_diag(&self) -> OpsDiag {
         let inbound_cargo: u32 = self
             .trucks
@@ -3015,8 +3025,7 @@ impl SimWorld {
             .unwrap_or((0.0, 0.0));
         self.finish_item(item);
         self.metrics.sorted += 1;
-        let volume_cap = self.params.ktya_usable_volume_m3();
-        let mass_cap = self.params.max_ktya_mass_kg;
+        let params = self.params.clone();
         let ready = {
             let n = self.nodes.get_mut(&sink).unwrap();
             n.cargo = n.cargo.saturating_add(1);
@@ -3027,8 +3036,12 @@ impl SimWorld {
             // nominal count is reached — whichever comes first. The volume test
             // is the real one; `fill_target` remains as an upper guard so a run
             // of tiny goods cannot pack a box indefinitely.
-            let out_of_room = n.kty_volume_m3 >= volume_cap || n.kty_mass_kg >= mass_cap;
-            out_of_room || (n.fill_target > 0 && n.cargo >= n.fill_target)
+            //
+            // The room test lives in `SimParams` so the calibration test and the
+            // simulation ask the same question — they had a copy each, and two
+            // copies of one rule drift apart.
+            params.ktya_is_full(n.kty_volume_m3, n.kty_mass_kg)
+                || (n.fill_target > 0 && n.cargo >= n.fill_target)
         };
         // §3а.4: pickup reaction starts when KTYa is full; chute stays blocked until then.
         if ready {
@@ -4404,6 +4417,7 @@ impl SimWorld {
     }
 
     /// Live item counts grouped by the tile kind they currently sit on (tests / CLI).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn live_items_by_kind(&self) -> Vec<(TileKind, usize)> {
         let mut map: HashMap<TileKind, usize> = HashMap::new();
         for it in self.items.values() {

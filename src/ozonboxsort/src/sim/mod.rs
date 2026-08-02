@@ -14,10 +14,19 @@ pub use calendar::{CalendarDuration, SimCalendar};
 pub use item_gen::ShapeKind;
 pub use params::{SimParams, ANALYTICS_KTYA_OPEN_PER_HOUR};
 pub use snapshot::{HistorySample, SnapCache, TruckKind};
-// `FaceTurn` is constructed by the sim and consumed by the GUI preview mode;
-// a headless build has neither, so the re-export goes unused there.
-#[allow(unused_imports)]
-pub use world::{FaceTurn, OpAgg, SimCommand, SimMetrics, SimWorld, Speed};
+pub use world::{SimCommand, SimWorld, Speed};
+// The GUI reads metrics off `SimWorld`; only the bench report needs the type by
+// name, to hold snapshots between progress ticks.
+#[cfg(not(target_arch = "wasm32"))]
+pub use world::SimMetrics;
+// The GUI's preview mode reads face turns off `SimWorld` directly; the
+// re-export exists for the tests that construct one.
+#[cfg(test)]
+pub use world::FaceTurn;
+// Per-operation aggregates exist for the bench report's bottleneck table, which
+// the browser build has no way to print.
+#[cfg(not(target_arch = "wasm32"))]
+pub use world::OpAgg;
 
 use bevy::prelude::Resource;
 

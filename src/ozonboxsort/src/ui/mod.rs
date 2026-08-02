@@ -849,9 +849,9 @@ pub fn action_clicks(
             // the request flag.
             ActionKind::Preview => preview.toggle_requested = true,
             ActionKind::Zones => {
-                use crate::map::area::{service_areas, AreaReport};
+                use crate::map::area::{free_floor_m2, service_areas};
                 view.zones = !view.zones;
-                let report = AreaReport::compute(&map.0);
+                let free_m2 = free_floor_m2(&map.0);
                 let machines = map.0.tiles().filter(|t| t.kind.is_machine()).count();
                 let areas = service_areas(
                     machines,
@@ -864,7 +864,7 @@ pub fn action_clicks(
                 // answers "and how much floor do the service areas need", which
                 // the map cannot show because they are not tiles.
                 editor.status = if view.zones {
-                    i18n::status_zones(*lang, total, report.free_m2)
+                    i18n::status_zones(*lang, total, free_m2, &areas)
                 } else {
                     i18n::status_zones_off(*lang)
                 };
@@ -1357,7 +1357,6 @@ mod preview_tests {
             .insert_resource(Lang::Ru)
             .insert_resource(EditorState::default())
             .insert_resource(PreviewRequest::default())
-            .insert_resource(crate::view::ViewState::default())
             .insert_resource(SimRes::default())
             .add_systems(
                 Update,
@@ -1521,10 +1520,10 @@ mod zones_button {
     /// and reach the string.
     #[test]
     fn reports_service_floor() {
-        use crate::map::area::{service_areas, AreaReport};
+        use crate::map::area::{free_floor_m2, service_areas};
         let map = crate::map::demo_map();
         let params = crate::sim::SimParams::analytics();
-        let report = AreaReport::compute(&map);
+        let free_m2 = free_floor_m2(&map);
         let machines = map.tiles().filter(|t| t.kind.is_machine()).count();
         let areas = service_areas(
             machines,
@@ -1533,19 +1532,19 @@ mod zones_button {
             params.cap_scrap_store,
         );
         let total: f32 = areas.iter().map(|(_, m2)| *m2).sum();
-        let line = i18n::status_zones(Lang::Ru, total, report.free_m2);
+        let line = i18n::status_zones(Lang::Ru, total, free_m2, &areas);
         assert!(total > 0.0, "service areas computed to zero");
         assert!(
             line.contains(&format!("{total:.0}")),
             "status line is missing the figure it reports: {line}"
         );
         assert!(
-            line.contains(&format!("{:.0}", report.free_m2)),
+            line.contains(&format!("{:.0}", free_m2)),
             "status line is missing the free-floor figure: {line}"
         );
         // English too: the button is in both languages and a missing arm would
         // show a placeholder rather than a number.
-        let en = i18n::status_zones(Lang::En, total, report.free_m2);
+        let en = i18n::status_zones(Lang::En, total, free_m2, &areas);
         assert!(en.contains("m²"), "English status line has no figures: {en}");
     }
 }

@@ -60,7 +60,6 @@ pub const SCAN_X: i32 = TRUNK_X + TRUNK_LANES + 4;
 const SORT_X: i32 = SCAN_X + 2;
 const EXIT_X: i32 = SCAN_X + 4;
 const FEED_X: i32 = SCAN_X + 5;
-pub const CHUTE_X: i32 = SCAN_X + 6;
 pub const SPINE_X: i32 = SCAN_X + 11;
 pub const PALLET_X: i32 = SCAN_X + 12;
 pub const SHIP_X: i32 = SCAN_X + 15;
@@ -242,11 +241,6 @@ struct MezzSlot {
     /// Column of the lift up from the sorter, shared — the lifts sit on their
     /// own island rows, so sharing a column costs nothing.
     lift_x: i32,
-    /// Column this island descends in, one per island and clear of both the
-    /// lift column and every chute block.
-    drop_x: i32,
-    /// Row carrying parcels east to the chute block.
-    dist_y: i32,
     /// West edge of the chute block: feed lane, chute, L takeaway, pickup.
     block_x0: i32,
     /// Ground-floor row the sealed boxes land on, seal and palletize along.
@@ -258,26 +252,13 @@ pub const MEZZ_BLOCK_PITCH: i32 = 6;
 
 fn mezz_slot(island: i32) -> MezzSlot {
     MezzSlot {
-        // One lift column per island, so a parcel rises and then descends in a
-        // column no other island touches. Sharing the column and stepping across
-        // to a private one on the island's own row put each island's link row
-        // through its neighbours' descent columns: the traffic stepped sideways
-        // island by island — visible as a staircase — and sorter 0 delivered
-        // into island 1's block.
-        // All lifts in one column, immediately after the sorters and west of
-        // every dispatch column. They sit on their own island rows, so sharing
-        // the column costs nothing, and rising here means the eastward run to
-        // the block happens upstairs where the spine and pallet columns are not
-        // in the way.
+        // All lifts share one column, immediately after the sorters and west of
+        // every dispatch column. They stand on their own island rows, so the
+        // column costs nothing, and rising here means the eastward run to the
+        // block happens upstairs, clear of the spine and pallet columns.
         lift_x: FEED_X,
-        drop_x: FEED_X,
-        // Corridors sit *below* the landing rows, not above them. The other way
-        // round, each island's pickup column descends from the chute stack to
-        // its landing row and crosses every corridor on the way — 45 crossings,
-        // each one a junction where two islands' streams meet.
-        dist_y: MEZZ_Y0 + CHUTE_ROWS + DEMO_SORTERS + island,
-        // East of every lift column: those now run `FEED_X .. FEED_X + 2*(N-1)`,
-        // and a block starting inside that span swallowed the lifts under it.
+        // East of the lift column with room to spare: a block starting inside
+        // that span would swallow the lifts beneath it.
         block_x0: FEED_X + 2 * DEMO_SORTERS + island * MEZZ_BLOCK_PITCH,
         land_y: MEZZ_Y0 + CHUTE_ROWS + island,
     }

@@ -198,21 +198,52 @@ pub fn status_preview_on(lang: Lang) -> String {
 }
 
 /// Service / welfare floor the layout needs, against the free space it has.
-pub fn status_zones(lang: Lang, needed_m2: f32, free_m2: f32) -> String {
+pub fn status_zones(
+    lang: Lang,
+    needed_m2: f32,
+    free_m2: f32,
+    breakdown: &[(crate::map::area::ServiceArea, f32)],
+) -> String {
+    // Name the areas rather than only their total: "1707 m²" says nothing about
+    // whether the staff rooms were counted, and these are exactly the zones the
+    // organisers listed one by one.
+    let detail = breakdown
+        .iter()
+        .map(|(z, m2)| format!("{} {m2:.0}", service_area_label(lang, *z)))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let _ = &detail;
     let fits = needed_m2 <= free_m2;
     match lang {
         Lang::Ru if fits => format!(
-            "Служебные зоны: {needed_m2:.0} м² (обслуживание, персонал, промхранение, пресс, склад тары) — помещаются в {free_m2:.0} м² свободных"
+            "Служебные зоны: {needed_m2:.0} м² из {free_m2:.0} м² свободных — {detail}"
         ),
         Lang::Ru => format!(
             "Служебные зоны: {needed_m2:.0} м² не помещаются в {free_m2:.0} м² свободных — залу не хватает площади"
         ),
         Lang::En if fits => format!(
-            "Service areas: {needed_m2:.0} m² (maintenance, staff, staging, baling, tare store) fit in {free_m2:.0} m² free"
+            "Service areas: {needed_m2:.0} m² of {free_m2:.0} m² free — {detail}"
         ),
         Lang::En => format!(
             "Service areas: {needed_m2:.0} m² do not fit in {free_m2:.0} m² free — the hall is short of floor"
         ),
+    }
+}
+
+/// Short name of a service area, for the status line.
+pub fn service_area_label(lang: Lang, area: crate::map::area::ServiceArea) -> &'static str {
+    use crate::map::area::ServiceArea as A;
+    match (lang, area) {
+        (Lang::Ru, A::EquipmentService) => "обслуживание",
+        (Lang::Ru, A::StaffRooms) => "персонал",
+        (Lang::Ru, A::Staging) => "промхранение",
+        (Lang::Ru, A::ScrapBaling) => "пресс",
+        (Lang::Ru, A::TareStore) => "склад тары",
+        (Lang::En, A::EquipmentService) => "service",
+        (Lang::En, A::StaffRooms) => "staff",
+        (Lang::En, A::Staging) => "staging",
+        (Lang::En, A::ScrapBaling) => "baling",
+        (Lang::En, A::TareStore) => "tare",
     }
 }
 

@@ -3,7 +3,8 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use crate::map::{demo_map, validate_map, AreaReport, Map, MapDocument, TileKind};
+use crate::map::area::AreaReport;
+use crate::map::{demo_map, validate_map, Map, MapDocument, TileKind};
 use crate::sim::{
     CalendarDuration, OpAgg, SimCalendar, SimCommand, SimMetrics, SimParams, SimWorld, Speed,
 };
@@ -774,7 +775,8 @@ pub fn run_bench(mut args: BenchArgs) -> Result<(), String> {
 \"manual_cost_per_parcel_rub\":{:.3},\
 \"headcount\":{},\
 \"manual_headcount\":{},\
-\"payback_years\":{:.1}\
+\"payback_years\":{:.1},\
+\"parcels_per_year\":{:.0}\
 }}",
             args.scale.label(),
             args.seed,
@@ -826,6 +828,7 @@ pub fn run_bench(mut args: BenchArgs) -> Result<(), String> {
             econ_json.headcount,
             econ_json.manual_headcount,
             econ_json.payback_years,
+            econ_json.parcels_per_year,
         );
     if let Some(p) = &args.json_out {
         std::fs::write(p, &json).map_err(|e| format!("write {}: {e}", p.display()))?;
@@ -880,16 +883,20 @@ pub fn run_bench(mut args: BenchArgs) -> Result<(), String> {
             // trucks releasing, which looks like starvation everywhere upstream
             // while the hall itself sits empty. Without it on this line that
             // failure mode is invisible.
-            "ops            tare={}/{} scrap_pile={}/{} kty_stage={}/{} pal_buf={}/{} in_trucks={} cargo_left={} conv_down={}",
+            "ops            tare={}/{} scrap_pile={}/{} kty_stage={}/{} pal_pool={} pal_buf={}/{} trucks in={} out={} cargo_left={} conv_down={}",
             d.tare_pool,
             d.tare_store_cap,
             d.scrap_store,
             d.scrap_store_cap,
             d.kty_stage,
             d.kty_stage_cap,
+            // The pallet pool (§5) and the trucks loading at the gates were the
+            // two quantities `OpsDiag` carried that nothing ever printed.
+            d.pallet_pool,
             d.pallet_buffer,
             params.cap_pallet_buffer,
             d.inbound_trucks,
+            d.outbound_trucks,
             d.inbound_cargo,
             d.conv_down
         );
@@ -1019,6 +1026,46 @@ pub fn run_bench(mut args: BenchArgs) -> Result<(), String> {
             econ.manual_headcount,
             econ.payback_years
         );
+        // Sizing: how many sorters the target actually needs once availability
+        // is honest. Ten was enough only while 4-5% of the stream was written
+        // off as inbound nonsort and planned service was ignored (Q&A [42:09]);
+        // the figure belongs in the report rather than in a test.
+        {
+            let installed = econ_map
+                .tiles()
+                .filter(|t| t.kind == TileKind::Sorter)
+                .count();
+            let required = params.sorters_required();
+            println!(
+                "sizing         sorters {installed} installed vs {required} required  ·  availability {:.1}% (MTBF/MTTR {:.1}%, planned service {:.1}%)",
+                params.sorter_availability() * 100.0,
+                params.sorter_uptime_fraction() * 100.0,
+                params.planned_service_fraction * 100.0
+            );
+        }
+
+        // Service floor the organisers asked to see accounted for (Q&A [09:33],
+        // [47:39]). Not tiles — a maintenance clearance is the absence of one —
+        // so it is reported against free space rather than added to the zone
+        // table, where it would count the same square metre twice.
+        {
+            use crate::map::area::service_areas;
+            let machines = econ_map.tiles().filter(|t| t.kind.is_machine()).count();
+            let areas = service_areas(
+                machines,
+                params.n_manual_workers + 20,
+                params.cap_tare_store,
+                params.cap_scrap_store,
+            );
+            let total: f32 = areas.iter().map(|(_, m2)| *m2).sum();
+            println!(
+                "service areas  {total:.0} m² of {:.0} m² free",
+                area.free_m2
+            );
+            for (zone, m2) in &areas {
+                println!("                 {:<30} {:>7.0} m²", zone.label(), m2);
+            }
+        }
         for (kind, count, cost) in econ_breakdown.iter().take(5) {
             println!("                 {:<12} x{:<5} {:>7.0} M₽", kind.label(), count, cost);
         }

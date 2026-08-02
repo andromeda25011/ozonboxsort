@@ -11,8 +11,12 @@
 //! compiles unused. It is kept in the build rather than `#[cfg]`-ed out so the
 //! analytical cross-check (`area_model.rs`) has its counterpart on every target.
 
-#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
+// Reporting code: consumed by the `bench` CLI, which does not exist under
+// wasm32 — the browser build is the GUI alone. The module still compiles for
+// every target so its tests run everywhere, so on wasm it is genuinely unused
+// and says so here rather than being conditionally excluded, which would take
+// its tests out of the browser build with it.
 use crate::map::{Map, TileKind};
 
 /// Metres per grid cell side (M-tile). Assumption tied to `doc/sprite.md`.
@@ -21,7 +25,12 @@ pub const CELL_METERS: f32 = 1.0;
 pub const CELL_M2: f32 = CELL_METERS * CELL_METERS;
 
 /// Reference facility-area band from the task statement (m²).
+///
+/// Only the bench report judges the layout against it; the GUI shows zones, not
+/// a verdict.
+#[cfg(not(target_arch = "wasm32"))]
 pub const AREA_TARGET_LO: f32 = 20_000.0;
+#[cfg(not(target_arch = "wasm32"))]
 pub const AREA_TARGET_HI: f32 = 24_000.0;
 
 /// Functional zone a tile kind belongs to (for the area breakdown).
@@ -42,6 +51,10 @@ pub enum Zone {
 
 impl Zone {
     /// Report order (intake → dispatch, then transport/structure).
+    ///
+    /// Ordering matters only where the zones are listed; the GUI colours tiles
+    /// in place and never enumerates them.
+    #[cfg(not(target_arch = "wasm32"))]
     pub const ORDER: [Zone; 11] = [
         Zone::Intake,
         Zone::Induction,
@@ -56,6 +69,9 @@ impl Zone {
         Zone::Structure,
     ];
 
+    /// Long name for the bench report's zone table. The GUI colours the tiles
+    /// instead of naming them.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn label(self) -> &'static str {
         match self {
             Zone::Intake => "intake (dock-in, depal)",
@@ -96,7 +112,27 @@ pub fn zone_of(kind: TileKind) -> Zone {
     }
 }
 
+/// Free floor: envelope less everything placed on it, m².
+///
+/// Split out of [`AreaReport`] because the GUI needs only this one number — for
+/// the Zones overlay — and the browser build has no report to print.
+pub fn free_floor_m2(map: &Map) -> f32 {
+    let placed: i64 = map
+        .tiles()
+        .map(|t| {
+            let (w, h) = t.size.footprint();
+            (w * h) as i64
+        })
+        .sum();
+    let envelope = map.bounds.width as f32 * map.bounds.height as f32 * CELL_M2;
+    (envelope - placed as f32 * CELL_M2).max(0.0)
+}
+
 /// Computed facility-area report.
+///
+/// Native-only: it exists to be printed by `bench`.
+#[cfg(not(target_arch = "wasm32"))]
+///
 #[derive(Debug, Clone)]
 pub struct AreaReport {
     pub width_cells: i32,
@@ -113,6 +149,7 @@ pub struct AreaReport {
     pub per_zone: Vec<(Zone, f32)>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl AreaReport {
     pub fn compute(map: &Map) -> Self {
         let mut per_zone: std::collections::HashMap<Zone, f32> = std::collections::HashMap::new();
@@ -154,6 +191,7 @@ impl AreaReport {
     }
 
     /// Fraction of the envelope occupied by placed tiles [0..1].
+    ///
     pub fn utilization(&self) -> f32 {
         if self.envelope_m2 <= 0.0 {
             0.0
@@ -228,14 +266,9 @@ pub enum ServiceArea {
 }
 
 impl ServiceArea {
-    pub const ORDER: [ServiceArea; 5] = [
-        ServiceArea::EquipmentService,
-        ServiceArea::StaffRooms,
-        ServiceArea::Staging,
-        ServiceArea::ScrapBaling,
-        ServiceArea::TareStore,
-    ];
-
+    /// Long name, for reports. The GUI uses the shorter
+    /// [`crate::ui::i18n::service_area_label`], which is also translated.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn label(self) -> &'static str {
         match self {
             ServiceArea::EquipmentService => "equipment service clearance",

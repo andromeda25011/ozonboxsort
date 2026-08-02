@@ -332,12 +332,15 @@ mod volume_calibration {
             let (mut v, mut m, mut n) = (0.0f32, 0.0f32, 0u32);
             loop {
                 let a = generate_item_attrs_cdf(&params, &cdf, sum, &mut rng);
-                if params.ktya_is_full(v, m, &a) {
-                    break;
-                }
+                // Fill the way the chute does: add the parcel, then ask whether
+                // the box is now full. Asking "would it fit" beforehand is a
+                // different rule, and having two of them is how they drift.
                 v += a.volume_m3;
                 m += a.mass_kg;
                 n += 1;
+                if params.ktya_is_full(v, m) {
+                    break;
+                }
             }
             heaviest = heaviest.max(m);
             parcels += n;

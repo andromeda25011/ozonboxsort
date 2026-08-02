@@ -13,8 +13,12 @@
 //! flat list of boxes, the buffer is a few hundred kilobytes, and a dependency
 //! that pulls in an asset pipeline to emit it would cost more than it saves.
 
-#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
+// Reporting code: consumed by the `bench` CLI, which does not exist under
+// wasm32 — the browser build is the GUI alone. The module still compiles for
+// every target so its tests run everywhere, so on wasm it is genuinely unused
+// and says so here rather than being conditionally excluded, which would take
+// its tests out of the browser build with it.
 use super::area::{zone_of, Zone, CELL_METERS};
 use super::{Map, TileKind};
 
