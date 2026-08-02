@@ -101,13 +101,28 @@ if (Test-WasmStd $pathSysroot) {
     Write-Host "==> cargo in PATH cannot target wasm ($pathSysroot), looking for a toolchain that can" -ForegroundColor Yellow
     $rustupHome = "$(& rustup show home 2>$null | Select-Object -First 1)".Trim()
     if (-not $rustupHome) { $rustupHome = Join-Path $env:USERPROFILE '.rustup' }
-    foreach ($tc in (rustup toolchain list) -replace ' \(.*\)$', '') {
+    # Try the active toolchain first: several may carry the target (the reporting
+    # machine had it in both gnu and msvc), and the active one is what the user
+    # meant when they ran "rustup target add".
+    $all = (rustup toolchain list) -replace ' \(.*\)$', ''
+    $active = "$(& rustup show active-toolchain 2>$null | Select-Object -First 1)".Split(' ')[0]
+    $ordered = @($all | Where-Object { $_ -eq $active }) + @($all | Where-Object { $_ -ne $active })
+    foreach ($tc in $ordered) {
         $dir = Join-Path $rustupHome "toolchains\$tc"
         if (Test-WasmStd $dir) {
             # Call the toolchain's cargo.exe by full path. "rustup run" would go
             # back through the shim this check just worked around.
             $cargoCmd = Join-Path $dir 'bin\cargo.exe'
+            # And point it at the matching rustc. A toolchain's cargo.exe is not
+            # self-contained: it finds rustc by PATH lookup, so on its own it
+            # would pick up the standalone install again and fail for exactly the
+            # reason we are here. RUSTC overrides that lookup.
+            $env:RUSTC = Join-Path $dir 'bin\rustc.exe'
+            # Belt and braces for anything downstream that does go through a
+            # shim (build scripts calling "rustc", proc-macro tooling).
+            $env:RUSTUP_TOOLCHAIN = $tc
             Write-Host "==> using $cargoCmd" -ForegroundColor Yellow
+            Write-Host "    with RUSTC=$env:RUSTC" -ForegroundColor DarkGray
             break
         }
         Write-Host "    $tc : no wasm std" -ForegroundColor DarkGray
